@@ -101,9 +101,9 @@ export function cannotTreatNow(f: Facility, s: FacilityState, hour: number): 'fr
 
 /** Stock on the shelf minus what is being held for patients already on the way. */
 export function availableUnits(facilityId: string, med: Med, s: FacilityState, holds: Hold[], now: number): number {
-  const held = holds
-    .filter((h) => h.facilityId === facilityId && h.med === med && h.expiresAt > now)
-    .reduce((sum, h) => sum + h.units, 0);
+  // One pass over the holds, with no throwaway array: this runs for every facility on every ranking.
+  let held = 0;
+  for (const h of holds) if (h.facilityId === facilityId && h.med === med && h.expiresAt > now) held += h.units;
   return Math.max(0, s.stock[med] - held);
 }
 
