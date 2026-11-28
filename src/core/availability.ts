@@ -31,6 +31,9 @@ export function reliability(trust: Trust = { ok: 0, bad: 0 }): number {
   return (trust.ok + PRIOR.ok) / (trust.ok + trust.bad + PRIOR.ok + PRIOR.bad);
 }
 
+/** The prior's log-odds never change, so they are worked out once rather than on every ranking. */
+const PRIOR_LOGIT = logit(reliability());
+
 /**
  * Probability the medicine is in stock.
  * @param depth      stock on the shelf divided by what this patient needs
@@ -41,7 +44,7 @@ export function reliability(trust: Trust = { ok: 0, bad: 0 }): number {
 export function availabilityProbability(depth: number, ageHours: number, usePerDay = 0, trust?: Trust): number {
   const x = availabilityFeatures(depth, ageHours / 24, usePerDay);
   const z = model.weights.reduce((sum, w, i) => sum + w * x[i], 0);
-  const shift = logit(reliability(trust)) - logit(reliability());
+  const shift = logit(reliability(trust)) - PRIOR_LOGIT;
   return Math.min(0.99, Math.max(0.01, sigmoid(z + shift)));
 }
 
