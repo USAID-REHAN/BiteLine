@@ -1,0 +1,10 @@
+node_modules/
+dist/
+*.local
+.DS_Store
+.claude/
+
+# Team-only material: the idea deck still contains slides marked "delete before submitting",
+# and the notes file holds pitch preparation.
+BiteLine_Complete_Idea_Plan.pptx
+docs/TEAM_NOTES.md

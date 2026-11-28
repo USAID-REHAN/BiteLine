@@ -1,0 +1,144 @@
+import type { BlockReason, ReasonKey } from './core/ranking';
+import type { Lang, Med } from './core/types';
+import { useStore } from './store';
+
+/** Helper-view strings. Facility and officer screens are English only. */
+const S = {
+  tagline: { en: 'Right place, right time', ur: 'صحیح جگہ، صحیح وقت' },
+  demoData: { en: 'Demo data. Stock levels are simulated.', ur: 'نمونہ ڈیٹا۔ اسٹاک کے اعداد فرضی ہیں۔' },
+  call1122: { en: 'Call 1122', ur: '1122 پر کال کریں' },
+  back: { en: 'Back', ur: 'واپس' },
+  yes: { en: 'Yes', ur: 'ہاں' },
+  no: { en: 'No', ur: 'نہیں' },
+  minutes: { en: 'min', ur: 'منٹ' },
+  disclaimer: { en: 'BiteLine does not replace a doctor. In an emergency call 1122.', ur: 'بائٹ لائن ڈاکٹر کا متبادل نہیں۔ ہنگامی حالت میں 1122 پر کال کریں۔' },
+  offline: { en: 'No internet. First aid and the 1122 button still work.', ur: 'انٹرنیٹ نہیں ہے۔ ابتدائی طبی امداد اور 1122 کا بٹن پھر بھی کام کرتے ہیں۔' },
+
+  whatHappened: { en: 'What happened?', ur: 'کیا ہوا ہے؟' },
+  forHelpers: { en: 'For the patient, the family, or anyone helping.', ur: 'مریض، گھر والوں یا مدد کرنے والے کے لیے۔' },
+  snake: { en: 'Snake bite', ur: 'سانپ نے کاٹا' },
+  dog: { en: 'Dog bite', ur: 'کتے نے کاٹا' },
+
+  howMany: { en: 'How many people were bitten?', ur: 'کتنے لوگوں کو کاٹا ہے؟' },
+  skinBroken: { en: 'Is the skin broken or bleeding?', ur: 'کیا جلد کٹی ہے یا خون نکلا ہے؟' },
+  headNeck: { en: 'Is the bite on the head, face or neck?', ur: 'کیا زخم سر، چہرے یا گردن پر ہے؟' },
+  whereAreYou: { en: 'Where are you?', ur: 'آپ کہاں ہیں؟' },
+  useGps: { en: 'My current location', ur: 'میری موجودہ جگہ' },
+  gpsFailed: { en: 'Could not read your location. Pick the nearest place from the list.', ur: 'آپ کی جگہ معلوم نہیں ہو سکی۔ فہرست سے قریب ترین جگہ چنیں۔' },
+  outside: { en: 'You are outside the pilot area (Rawalpindi, Murree, Attock). Call 1122.', ur: 'آپ پائلٹ علاقے (راولپنڈی، مری، اٹک) سے باہر ہیں۔ 1122 پر کال کریں۔' },
+  showAid: { en: 'Show first aid', ur: 'ابتدائی طبی امداد دکھائیں' },
+
+  doNow: { en: 'Do this now', ur: 'ابھی یہ کریں' },
+  doNot: { en: 'Do not', ur: 'یہ ہرگز نہ کریں' },
+  listen: { en: 'Listen', ur: 'سنیں' },
+  stop: { en: 'Stop', ur: 'روکیں' },
+  findMedicine: { en: 'Find the nearest medicine', ur: 'قریب ترین دوا تلاش کریں' },
+  source: { en: 'Source', ur: 'ماخذ' },
+  needSnake: { en: 'The treatment is antivenom, given by a doctor in a hospital.', ur: 'اس کا علاج سانپ کے زہر کا تریاق ہے، جو ہسپتال میں ڈاکٹر لگاتا ہے۔' },
+  needDog2: { en: 'This needs the rabies vaccine, today.', ur: 'اس کے لیے آج ہی ریبیز ویکسین ضروری ہے۔' },
+  needDog3: { en: 'This needs the rabies vaccine and the antibody shot, today.', ur: 'اس کے لیے آج ہی ریبیز ویکسین اور اینٹی باڈی ٹیکہ، دونوں ضروری ہیں۔' },
+
+  goHere: { en: 'Go here now', ur: 'ابھی یہاں جائیں' },
+  weAreGoing: { en: 'We are going here', ur: 'ہم یہاں جا رہے ہیں' },
+  away: { en: 'away', ur: 'دور' },
+  otherPlaces: { en: 'Other places that can treat this', ur: 'دوسری جگہیں جہاں علاج ممکن ہے' },
+  cantTreat: { en: 'Closer, but cannot treat this right now', ur: 'قریب ہیں، مگر اس وقت علاج نہیں کر سکتیں' },
+  nothing: { en: 'No place nearby has confirmed stock.', ur: 'قریب کسی جگہ دوا کی تصدیق نہیں ہو سکی۔' },
+  nothingDo: { en: 'Call 1122 now and go to the nearest 24-hour hospital. Stock there is not confirmed.', ur: 'ابھی 1122 پر کال کریں اور قریب ترین 24 گھنٹے کھلے ہسپتال جائیں۔ وہاں دوا کی تصدیق نہیں ہے۔' },
+  splitTitle: { en: 'No single place has enough for everyone. Split up like this:', ur: 'کسی ایک جگہ سب کے لیے دوا نہیں۔ اس طرح تقسیم ہو جائیں:' },
+  people: { en: 'people', ur: 'افراد' },
+  roadTimes: { en: 'Times by road', ur: 'وقت سڑک کے حساب سے' },
+  estTimes: { en: 'Estimated times (offline)', ur: 'اندازاً وقت (آف لائن)' },
+  motorway: { en: 'You are on the motorway. Nearest exit: {exit}. Call 1122: the motorway rescue team can reach you.', ur: 'آپ موٹروے پر ہیں۔ قریب ترین ایگزٹ: {exit}۔ 1122 پر کال کریں، موٹروے کی ریسکیو ٹیم آپ تک پہنچ سکتی ہے۔' },
+  routeChanged: { en: 'Stock just changed. This is now the best place.', ur: 'اسٹاک ابھی بدلا ہے۔ اب بہترین جگہ یہ ہے۔' },
+  callToCheck: { en: 'Call to check', ur: 'فون کر کے پوچھیں' },
+  chanceThere: { en: 'chance it is in stock', ur: 'امکان کہ دوا موجود ہے' },
+
+  headsUp: { en: 'The hospital knows you are coming', ur: 'ہسپتال کو آپ کے آنے کی اطلاع دے دی گئی ہے' },
+  held: { en: 'Your medicine is held until {time}', ur: 'آپ کی دوا {time} تک محفوظ رکھی گئی ہے' },
+  ready: { en: 'The hospital has confirmed. They are ready for you.', ur: 'ہسپتال نے تصدیق کر دی ہے۔ وہ آپ کے لیے تیار ہیں۔' },
+  holdLost: { en: 'Stock at this hospital just changed. Check the options again.', ur: 'اس ہسپتال کا اسٹاک ابھی بدلا ہے۔ جگہیں دوبارہ دیکھیں۔' },
+  seeOptions: { en: 'See the options again', ur: 'جگہیں دوبارہ دیکھیں' },
+  openMaps: { en: 'Directions in Google Maps', ur: 'گوگل میپس میں راستہ' },
+  whatsapp: { en: 'Share on WhatsApp', ur: 'واٹس ایپ پر بھیجیں' },
+  callHospital: { en: 'Call the hospital', ur: 'ہسپتال کو فون کریں' },
+  keepAid: { en: 'Keep following the first aid steps on the way.', ur: 'راستے میں ابتدائی طبی امداد کی ہدایات پر عمل جاری رکھیں۔' },
+  arrived: { en: 'We have arrived', ur: 'ہم پہنچ گئے ہیں' },
+  gotIt: { en: 'Did you get the medicine?', ur: 'کیا دوا مل گئی؟' },
+  gotYes: { en: 'Yes, treated', ur: 'ہاں، علاج ہو گیا' },
+  gotNo: { en: 'No, they did not have it', ur: 'نہیں، دوا نہیں تھی' },
+  redirected: { en: 'Thank you. Nobody else will be sent there until staff confirm stock. Here is the next place.', ur: 'شکریہ۔ عملے کی تصدیق تک کسی اور کو وہاں نہیں بھیجا جائے گا۔ اگلی جگہ یہ ہے۔' },
+
+  treated: { en: 'Treated', ur: 'علاج ہو گیا' },
+  thanks: { en: 'Thank you. Your confirmation helps the next patient.', ur: 'شکریہ۔ آپ کی تصدیق اگلے مریض کے کام آئے گی۔' },
+  pepTitle: { en: 'Two more visits finish the course', ur: 'کورس مکمل کرنے کے لیے دو دورے باقی ہیں' },
+  pepOneLeft: { en: 'One more visit finishes the course', ur: 'کورس مکمل کرنے کے لیے ایک دورہ باقی ہے' },
+  pepDone: { en: 'The course is complete.', ur: 'کورس مکمل ہو گیا ہے۔' },
+  day: { en: 'Day', ur: 'دن' },
+  done: { en: 'done', ur: 'ہو گیا' },
+  addCalendar: { en: 'Add reminders to my calendar', ur: 'یاد دہانیاں کیلنڈر میں شامل کریں' },
+  pepNote: { en: 'On the day, open BiteLine again. It will send you to wherever has vaccine that day.', ur: 'اس دن بائٹ لائن دوبارہ کھولیں۔ یہ آپ کو وہاں بھیجے گی جہاں اس دن ویکسین موجود ہو۔' },
+  startOver: { en: 'Back to start', ur: 'شروع پر واپس' },
+  nextVisit: { en: 'Your next rabies vaccine visit', ur: 'آپ کا اگلا ریبیز ویکسین کا دورہ' },
+  findVaccine: { en: 'Find vaccine for this visit', ur: 'اس دورے کے لیے ویکسین تلاش کریں' },
+  endCourse: { en: 'Clear this reminder', ur: 'یہ یاد دہانی ہٹائیں' },
+} as const;
+
+export type Key = keyof typeof S;
+
+const REASON: Record<ReasonKey, { en: string; ur: string }> = {
+  in_stock: { en: 'Medicine in stock', ur: 'دوا موجود ہے' },
+  doctor_now: { en: 'Doctor on duty now', ur: 'ڈاکٹر اس وقت موجود ہے' },
+  fresh: { en: 'Stock confirmed {age} ago', ur: 'اسٹاک کی تصدیق {age} پہلے ہوئی' },
+  ageing: { en: 'Stock confirmed {age} ago', ur: 'اسٹاک کی تصدیق {age} پہلے ہوئی' },
+  stale: { en: 'Stock count is {age} old. Call first.', ur: 'اسٹاک کی اطلاع {age} پرانی ہے۔ پہلے فون کریں۔' },
+  patient_confirmed: { en: 'A patient was treated here {age} ago', ur: '{age} پہلے یہاں ایک مریض کا علاج ہوا' },
+  last_units: { en: 'Only a little left', ur: 'تھوڑی مقدار باقی ہے' },
+  free: { en: 'Public hospital: treatment is free', ur: 'سرکاری ہسپتال: علاج مفت ہے' },
+};
+
+const BLOCK: Record<BlockReason, { en: string; ur: string }> = {
+  no_stock: { en: 'No {med}', ur: '{med} موجود نہیں' },
+  not_enough: { en: 'Not enough {med} here', ur: '{med} کافی مقدار میں موجود نہیں' },
+  no_doctor_now: { en: 'No doctor on duty now', ur: 'اس وقت ڈاکٹر موجود نہیں' },
+  fridge: { en: 'Fridge failed: medicine may be spoiled', ur: 'فریج خراب ہے، دوا خراب ہو سکتی ہے' },
+  reported_out: { en: 'A patient just reported it missing', ur: 'ایک مریض نے ابھی بتایا کہ دوا نہیں ملی' },
+};
+
+export const MED_NAME: Record<Med, { en: string; ur: string }> = {
+  asv: { en: 'antivenom', ur: 'سانپ کا تریاق' },
+  arv: { en: 'rabies vaccine', ur: 'ریبیز ویکسین' },
+  rig: { en: 'antibody shot', ur: 'اینٹی باڈی ٹیکہ' },
+};
+
+const fill = (text: string, vars?: Record<string, string | number>) =>
+  vars ? text.replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? '')) : text;
+
+/** "25 min", "3 h", "2 days" in the chosen language. */
+export function formatAge(hours: number, lang: Lang): string {
+  if (hours < 1) {
+    const m = Math.max(1, Math.round(hours * 60));
+    return lang === 'ur' ? `${m} منٹ` : `${m} min`;
+  }
+  if (hours < 48) {
+    const h = Math.round(hours);
+    return lang === 'ur' ? `${h} گھنٹے` : `${h} h`;
+  }
+  const d = Math.round(hours / 24);
+  return lang === 'ur' ? `${d} دن` : `${d} days`;
+}
+
+export function formatClock(ms: number): string {
+  return new Date(ms).toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit', hour12: true });
+}
+
+export function useT() {
+  const lang = useStore((s) => s.lang);
+  return {
+    lang,
+    t: (key: Key, vars?: Record<string, string | number>) => fill(S[key][lang], vars),
+    reason: (key: ReasonKey, ageHours: number) => fill(REASON[key][lang], { age: formatAge(ageHours, lang) }),
+    block: (why: BlockReason, med?: Med) => fill(BLOCK[why][lang], { med: med ? MED_NAME[med][lang] : '' }),
+    med: (m: Med) => MED_NAME[m][lang],
+  };
+}

@@ -1,0 +1,99 @@
+/** asv = snake antivenom, arv = rabies vaccine, rig = rabies antibody shot (immunoglobulin). */
+export type Med = 'asv' | 'arv' | 'rig';
+export type Bite = 'snake' | 'dog';
+export type Lang = 'ur' | 'en';
+export type Need = Partial<Record<Med, number>>;
+export type Terrain = 'urban' | 'agri' | 'hill';
+export type FacilityKind = 'teaching' | 'dhq' | 'thq' | 'rhc' | 'private';
+
+export interface LatLng {
+  lat: number;
+  lng: number;
+}
+
+export interface Facility extends LatLng {
+  id: string;
+  name: string;
+  nameUr: string;
+  kind: FacilityKind;
+  sector: 'public' | 'private';
+  district: string;
+  tehsil: string;
+  /** Placeholder number in the demo. */
+  phone: string;
+  /** '24h' = a doctor is on duty day and night; 'day' = 08:00 to 20:00 only. */
+  doctor: '24h' | 'day';
+  /** A busy rabies treatment centre, suitable as a vaccine hub. */
+  rabiesCentre: boolean;
+}
+
+/** Everything facility staff can change with one tap. */
+export interface FacilityState {
+  stock: Record<Med, number>;
+  /** Earliest expiry date per medicine, ISO yyyy-mm-dd. */
+  expiry: Record<Med, string | null>;
+  fridgeOk: boolean;
+  /** Staff can switch this off when the doctor is away. */
+  doctorPresent: boolean;
+  /** Last staff update, epoch ms. */
+  updatedAt: number;
+  /** Last time a patient confirmed they were treated here, epoch ms. */
+  verifiedAt: number | null;
+  /** When a patient reported the medicine was not there, epoch ms per medicine. */
+  reportedOut: Partial<Record<Med, number>>;
+}
+
+/** Stock set aside for a patient who is on the way. */
+export interface Hold {
+  id: string;
+  caseId: string;
+  facilityId: string;
+  med: Med;
+  units: number;
+  expiresAt: number;
+}
+
+export type CaseStatus = 'enroute' | 'ack' | 'treated' | 'turned_away';
+
+/** A patient heading to a facility: the heads-up staff see. */
+export interface Case {
+  id: string;
+  facilityId: string;
+  bite: Bite;
+  patients: number;
+  /** WHO rabies exposure category, dog bites only. */
+  category: 2 | 3 | null;
+  need: Need;
+  etaMin: number;
+  createdAt: number;
+  status: CaseStatus;
+  /** Set when staff counts dropped below what was being held for this patient. */
+  flag?: 'hold_released';
+}
+
+/** A town or village cluster used to model where bites happen. */
+export interface Zone extends LatLng {
+  id: string;
+  name: string;
+  tehsil: string;
+  district: string;
+  /** Catchment population. */
+  pop: number;
+  terrain: Terrain;
+}
+
+/** Motorway service area or railway station: guidance only, no medicine stored. */
+export interface HelpPoint extends LatLng {
+  id: string;
+  name: string;
+  nameUr: string;
+  kind: 'motorway' | 'rail';
+  exit?: string;
+  exitUr?: string;
+}
+
+export interface DemoSpot extends LatLng {
+  id: string;
+  name: string;
+  nameUr: string;
+}
