@@ -4,9 +4,9 @@ import type { ReactNode, SVGProps } from 'react';
 export function BrandMark({ size = 30 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true" className="shrink-0">
-      <rect width="64" height="64" rx="15" fill="#0a5c3a" />
+      <rect width="64" height="64" rx="15" fill="#4f46e5" />
       <rect x="5.5" y="5.5" width="53" height="53" rx="10.5" fill="none" stroke="#fff" strokeWidth="2.5" />
-      <circle cx="18" cy="44" r="5" fill="#f2b705" />
+      <circle cx="18" cy="44" r="5" fill="#fbbf24" />
       <path d="M18 44 C 18 26, 34 34, 34 22" fill="none" stroke="#fff" strokeWidth="4" strokeLinecap="round" strokeDasharray="1 8" />
       <path d="M46 14v16M38 22h16" stroke="#fff" strokeWidth="5" strokeLinecap="round" />
     </svg>
@@ -46,7 +46,7 @@ export type Tone = keyof typeof TONES;
 /** Status is never colour alone: every pill carries an icon or words. */
 export function Pill({ tone, icon, children }: { tone: Tone; icon?: ReactNode; children: ReactNode }) {
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[13px] leading-none font-semibold whitespace-nowrap ${TONES[tone]}`}>
+    <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[13px] leading-none font-semibold whitespace-nowrap transition-colors duration-300 ${TONES[tone]}`}>
       {icon}
       {children}
     </span>
@@ -85,7 +85,7 @@ export function Toggle({
       role="switch"
       aria-checked={checked}
       onClick={() => onChange(!checked)}
-      className={`flex w-full items-center gap-3 rounded-2xl border-[1.5px] px-4 py-3.5 text-start transition-colors ${
+      className={`flex w-full items-center gap-3 rounded-2xl border-[1.5px] px-4 py-3.5 text-start transition-[background-color,border-color,box-shadow] duration-300 hover:shadow-[var(--shadow-soft)] ${
         checked ? 'border-line bg-white hover:border-ink-3' : 'border-rescue bg-rescue-soft'
       }`}
     >
@@ -94,8 +94,8 @@ export function Toggle({
         <span className="block text-[15px] font-bold text-ink">{label}</span>
         <span className={`block text-sm font-semibold ${checked ? 'text-sign' : 'text-rescue-deep'}`}>{checked ? onText : offText}</span>
       </span>
-      <span className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${checked ? 'bg-sign' : 'bg-rescue'}`}>
-        <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition-all ${checked ? 'left-6' : 'left-1'}`} />
+      <span className={`relative h-7 w-12 shrink-0 rounded-full transition-colors duration-300 ${checked ? 'bg-sign' : 'bg-rescue'}`}>
+        <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition-all duration-300 ease-[var(--ease-spring)] ${checked ? 'left-6' : 'left-1'}`} />
       </span>
     </button>
   );
@@ -117,10 +117,10 @@ export function Stepper({
   flashKey?: string | number;
   tone?: 'ok' | 'warn' | 'empty';
 }) {
-  const round = 'grid h-12 w-12 shrink-0 place-items-center rounded-full transition-colors';
+  const round = 'grid h-12 w-12 shrink-0 place-items-center rounded-full transition-[background-color,border-color,transform] duration-200 active:scale-90';
   const jump = 'h-9 rounded-full border border-line px-3 text-[13px] font-bold text-ink-2 hover:border-ink-3 hover:bg-page disabled:text-none disabled:hover:border-line';
   return (
-    <div className="panel flex flex-col p-5">
+    <div className="panel flex flex-col p-5 hover:shadow-[var(--shadow-soft)]">
       <div className="flex items-start justify-between gap-3">
         <span className="min-w-0">
           <span className="block text-[16px] font-bold text-ink">{label}</span>
@@ -183,8 +183,8 @@ export function More({ label, children }: { label: string; children: ReactNode }
  */
 export function PhoneFrame({ src, title, height = 760 }: { src: string; title: string; height?: number | string }) {
   return (
-    <div className="relative mx-auto w-full max-w-[400px] rounded-[46px] bg-[#0b1410] p-[10px] shadow-[var(--shadow-lift)] ring-1 ring-white/10">
-      <iframe title={title} src={src} allow="geolocation" className="block w-full rounded-[36px] bg-white" style={{ height }} />
+    <div className="relative mx-auto w-full max-w-[400px] rounded-[46px] bg-[#0c0a1f] p-[10px] shadow-[0_40px_80px_-30px_rgb(12_10_36/0.9),0_0_0_1px_rgb(255_255_255/0.08),0_0_60px_-20px_rgb(109_106_248/0.6)]">
+      <iframe title={title} src={src} allow="geolocation" loading="lazy" className="block w-full rounded-[36px] bg-white" style={{ height }} />
     </div>
   );
 }

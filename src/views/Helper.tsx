@@ -1177,13 +1177,13 @@ function Where({
   const helpPoint = HELP_POINTS.find((h) => h.kind === 'motorway' && haversineKm(origin, h) <= HELP_POINT_RADIUS_KM);
 
   const dots: MapDot[] = [
-    ...closerBlocked.map((b) => ({ ...b.facility, id: `b-${b.facility.id}`, label: `${b.facility.name}: ${block(b.why, b.med)}`, color: '#ffffff', ring: '#d62839', radius: 6 })),
-    ...others.map((o) => ({ ...o.facility, id: `o-${o.facility.id}`, label: `${o.facility.name}, ${Math.round(o.travelMin)} min`, color: '#1e8a5a', radius: 7 })),
-    ...(target ? [{ ...target, id: `t-${target.id}`, label: target.name, color: '#0a5c3a', radius: 12, ringWidth: 3.5, permanent: true }] : []),
-    { id: 'you', lat: origin.lat, lng: origin.lng, label: lang === 'ur' ? origin.nameUr : origin.name, color: '#1463b0', radius: 8, ringWidth: 3 },
+    ...closerBlocked.map((b) => ({ ...b.facility, id: `b-${b.facility.id}`, label: `${b.facility.name}: ${block(b.why, b.med)}`, color: '#ffffff', ring: '#e11d48', radius: 6 })),
+    ...others.map((o) => ({ ...o.facility, id: `o-${o.facility.id}`, label: `${o.facility.name}, ${Math.round(o.travelMin)} min`, color: '#6d6af8', radius: 7 })),
+    ...(target ? [{ ...target, id: `t-${target.id}`, label: target.name, color: '#4f46e5', radius: 12, ringWidth: 3.5, permanent: true }] : []),
+    { id: 'you', lat: origin.lat, lng: origin.lng, label: lang === 'ur' ? origin.nameUr : origin.name, color: '#0891b2', radius: 8, ringWidth: 3 },
   ];
   const lines: MapLine[] = target
-    ? [{ id: `r-${target.id}-${route ? 'road' : 'straight'}`, points: route ?? [[origin.lat, origin.lng], [target.lat, target.lng]], color: '#0a5c3a', dashed: !route, animate: !!route }]
+    ? [{ id: `r-${target.id}-${route ? 'road' : 'straight'}`, points: route ?? [[origin.lat, origin.lng], [target.lat, target.lng]], color: '#4f46e5', dashed: !route, animate: !!route }]
     : [];
 
   return (
@@ -1392,9 +1392,10 @@ function Journey({
   const warning = c?.flag === 'hold_released' ? 'holdLost' : c?.flag === 'cannot_treat' || blockedNow ? 'cannotTreatNow' : null;
   // The hospital has heard only if the message really left this phone: through a live room, or to
   // a console open on this same device. Anything else must say plainly that nobody was told.
-  const roomLive = !!link.room && link.status === 'live' && !link.unsent;
+  // A save still on its way counts as "reaching", not "nobody was told".
+  const roomLive = !!link.room && link.status === 'live' && !link.unsent && !link.pending;
   const told = online && (roomLive || consoleHere);
-  const reaching = online && !told && (!settled || (!!link.room && link.status === 'connecting'));
+  const reaching = online && !told && (!settled || (!!link.room && (link.status === 'connecting' || link.pending)));
   const [arrived, setArrived] = useState(false);
   const askRef = useRef<HTMLDivElement>(null);
 

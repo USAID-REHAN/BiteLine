@@ -6,10 +6,10 @@ import type { ReactNode } from 'react';
  * each band, so nothing depends on colour alone.
  */
 export const OUTCOME = [
-  { key: 'within60', label: 'Within 1 hour', color: '#0a5c3a', text: '#ffffff' },
-  { key: 'within120', label: '1 to 2 hours', color: '#3e9b6e', text: '#ffffff' },
-  { key: 'later', label: '2 to 4 hours', color: '#a7d3bb', text: '#0d1b14' },
-  { key: 'none', label: 'No antivenom', color: '#d6ddd9', text: '#3f5248' },
+  { key: 'within60', label: 'Within 1 hour', color: '#4f46e5', text: '#ffffff' },
+  { key: 'within120', label: '1 to 2 hours', color: '#8b87f5', text: '#ffffff' },
+  { key: 'later', label: '2 to 4 hours', color: '#c9c7fb', text: '#13122b' },
+  { key: 'none', label: 'No antivenom', color: '#dedfe8', text: '#46455f' },
 ] as const;
 
 export type OutcomeKey = (typeof OUTCOME)[number]['key'];

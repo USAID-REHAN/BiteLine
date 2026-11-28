@@ -1,5 +1,6 @@
-import { Link2, RotateCcw, SlidersHorizontal, Unplug } from 'lucide-react';
+import { Database, Link2, RotateCcw, SlidersHorizontal, Unplug } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
+import { roomRecord, type RoomRecord } from '../cloud';
 import { useStore } from '../store';
 import { cleanRoomCode, joinRoom, leaveRoom, newRoomCode, roomLink, useLink } from '../sync';
 import { DemoBadge, Wordmark } from './bits';
@@ -18,7 +19,7 @@ function Qr({ value }: { value: string }) {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    void import('qrcode').then((qr) => qr.toDataURL(value, { margin: 1, width: 240, color: { dark: '#063b27', light: '#ffffff' } })).then((url) => {
+    void import('qrcode').then((qr) => qr.toDataURL(value, { margin: 1, width: 240, color: { dark: '#1e1b4b', light: '#ffffff' } })).then((url) => {
       if (live) setSrc(url);
     });
     return () => {
@@ -26,6 +27,37 @@ function Qr({ value }: { value: string }) {
     };
   }, [value]);
   return src ? <img src={src} alt="QR code to open the helper view on another device" className="mx-auto h-40 w-40 rounded-lg" /> : <div className="mx-auto h-40 w-40 rounded-lg bg-page" />;
+}
+
+/** What the hosted database has recorded for this room: proof the data outlives the tab. */
+function SavedInDatabase() {
+  const link = useLink();
+  const [record, setRecord] = useState<RoomRecord | null>(null);
+  useEffect(() => {
+    if (!link.room || !link.lastSyncAt) return;
+    let live = true;
+    // The tables are written by the database a moment after each save.
+    const id = window.setTimeout(() => {
+      void roomRecord(link.room!).then((r) => live && setRecord(r));
+    }, 600);
+    return () => {
+      live = false;
+      window.clearTimeout(id);
+    };
+  }, [link.room, link.lastSyncAt]);
+  const saved = link.rev > 0 && !link.unsent && !link.pending;
+  return (
+    <div className="mt-2.5 rounded-xl bg-sign-tint px-3 py-2.5 text-[13px] leading-snug ring-1 ring-sign-soft">
+      <p className="flex items-center gap-1.5 font-bold text-sign-deep">
+        <Database size={14} /> {saved ? `Saved in the database · revision ${link.rev}` : link.unsent ? 'Not saved yet: retrying...' : 'Saving to the database...'}
+      </p>
+      {record && (
+        <p className="mt-0.5 text-ink-2">
+          {record.journeys} journey{record.journeys === 1 ? '' : 's'} recorded, {record.treated} treated, {record.activity} activity entr{record.activity === 1 ? 'y' : 'ies'}.
+        </p>
+      )}
+    </div>
+  );
 }
 
 /** Start or join a live room, so another phone or laptop shares the same state. */
@@ -38,7 +70,7 @@ function LinkDevices() {
     return (
       <div>
         <p className="text-[14px] font-bold text-ink">Link another device</p>
-        <p className="mt-1 text-[13px] leading-snug text-ink-3">Open the helper on a phone and this screen on a laptop, sharing the same live data.</p>
+        <p className="mt-1 text-[13px] leading-snug text-ink-3">Open the helper on a phone and this screen on a laptop, sharing the same live data, saved in the database.</p>
         <button type="button" onClick={() => void joinRoom(newRoomCode())} className="btn btn-primary mt-2.5 w-full !min-h-11 !text-[15px]">
           <Link2 size={16} /> Start a live room
         </button>
@@ -54,7 +86,7 @@ function LinkDevices() {
             Join
           </button>
         </form>
-        {link.status === 'failed' && <p className="mt-2 text-[13px] font-semibold text-rescue-deep">Could not reach the relay. The app still works on this device.</p>}
+        {link.status === 'failed' && <p className="mt-2 text-[13px] font-semibold text-rescue-deep">Could not reach the database. The app still works on this device.</p>}
       </div>
     );
   }
@@ -88,7 +120,8 @@ function LinkDevices() {
           <Unplug size={15} /> Leave
         </button>
       </div>
-      <p className="mt-2 text-[12.5px] leading-snug text-ink-3">Uses a free public message relay: anyone with the code can see and change this demo data. A pilot needs a private server.</p>
+      <SavedInDatabase />
+      <p className="mt-2 text-[12.5px] leading-snug text-ink-3">Anyone with the code can see and change this room's demo data. A pilot adds facility logins.</p>
     </div>
   );
 }
@@ -104,10 +137,10 @@ function DemoMenu() {
       <summary className="flex h-10 cursor-pointer list-none items-center gap-2 rounded-full px-3.5 text-[14px] font-bold text-white ring-1 ring-white/25 ring-inset hover:bg-white/10 [&::-webkit-details-marker]:hidden">
         <SlidersHorizontal size={15} />
         <span className="hidden sm:inline">Demo controls</span>
-        {link.room && <span className="rounded-full bg-sign-mid px-2 py-0.5 text-[11px] tracking-wider text-white">{link.room}</span>}
+        {link.room && <span className="rounded-full bg-sign px-2 py-0.5 text-[11px] tracking-wider text-white">{link.room}</span>}
         {clockHour != null && <span className="rounded-full bg-amber px-2 py-0.5 text-[11px] text-ink">{clockHour === 2 ? '2 am' : '2 pm'}</span>}
       </summary>
-      <div className="absolute end-0 z-30 mt-2 grid w-80 gap-4 rounded-2xl bg-white p-4 text-ink shadow-[var(--shadow-lift)] ring-1 ring-line">
+      <div className="menu-pop absolute end-0 z-30 mt-2 grid w-80 gap-4 rounded-2xl bg-white p-4 text-ink shadow-[var(--shadow-lift)] ring-1 ring-line">
         <LinkDevices />
         <div className="border-t border-line pt-3">
           <label className="block text-[14px] font-bold text-ink">
@@ -160,11 +193,21 @@ function AppBar({ active }: { active: string }) {
  * Every desktop page opens with the same deep-green band: the app bar, then the page's own
  * heading. Inside the demo page's frames the app bar is dropped and only the heading stays.
  */
-export function PageBand({ active, children, wide = false, className = '' }: { active: string; children?: ReactNode; wide?: boolean; className?: string }) {
+export function PageBand({
+  active, children, wide = false, className = '', backdrop,
+}: {
+  active: string;
+  children?: ReactNode;
+  wide?: boolean;
+  className?: string;
+  /** Drawn behind everything in the band, edge to edge: the landing page's 3D scene. */
+  backdrop?: ReactNode;
+}) {
   const embedded = isEmbedded();
   return (
-    <div className={`band ${className}`}>
-      <div className={`mx-auto px-5 sm:px-8 ${wide ? 'max-w-[1480px]' : 'max-w-[1240px]'}`}>
+    <div className={`band ${backdrop ? 'relative overflow-hidden' : ''} ${className}`}>
+      {backdrop}
+      <div className={`relative mx-auto px-5 sm:px-8 ${wide ? 'max-w-[1480px]' : 'max-w-[1240px]'}`}>
         {!embedded && <AppBar active={active} />}
         {embedded && (
           <div className="flex justify-end pt-3">

@@ -29,7 +29,9 @@ One web app, three screens, sharing live state.
 | **Facility** (`#/facility`) | Hospital and clinic staff | One-tap stock counts with undo, fridge and doctor switches, patients on the way, and an activity record. |
 | **District office** (`#/officer`) | Health officials | The supply gap, a live stock map, alerts, a forecast of which centres run out first, an exact placement plan with a reason for every site, stock moves that can be applied, and a simulation that can be re-run. |
 
-`#/demo` shows all three side by side. A tap on one reaches the others within a second. "Demo controls" can start a **live room**, so a phone and a laptop share the same data.
+`#/demo` shows all three side by side. A tap on one reaches the others within a second. "Demo controls" can start a **live room**, so a phone and a laptop share the same data, saved in a hosted database (Supabase).
+
+The landing page (`#/`) opens on a 3D scene drawn with three.js: a district of hexagonal terrain, facilities glowing by status, deliveries riding arcs between them, and the three medicines turning on stands further down. It loads after the text and only on the landing page, so the emergency screens never download it.
 
 ## How it decides
 
@@ -91,7 +93,7 @@ These figures come from the running app and can be reproduced on the Smart plan 
 
 - Road travel times between 57 towns and 28 facilities, precomputed from the OpenStreetMap road network, and live road times and routes from the patient's position when online.
 - The ranking rule, the placement solver, the transfer engine, the simulations and the three AI models. 220 unit tests cover them, including every row of our "every situation" table.
-- Live rooms: devices that open the same room share stock, holds and cases through a public message relay. Tested between two separate origins.
+- Live rooms in a hosted database (Supabase Postgres with Realtime): devices that open the same room share stock, holds and cases, and every change is also written into tables an official can query (current stock per facility, every patient journey, the activity record, stock by tehsil). Tested between two separate browsers.
 - First-aid text, fixed and bilingual. It was checked against WHO's snakebite first-aid page and rabies fact sheet on 28 Nov 2026 and corrected where it differed. Nothing is generated.
 - Offline use: the app shell, first aid and the 1122 button work with no network.
 
@@ -101,11 +103,11 @@ These figures come from the running app and can be reproduced on the Smart plan 
 - No phone numbers are stored, so the app never dials a number it cannot vouch for.
 - Private hospital names are fictional. Of the 24 other facilities, 7 were found by name in OpenStreetMap, 10 are named in news reports or government documents, and 7 (two tehsil hospitals and five rural health centres) could not be confirmed and are marked "unverified" on screen. See `src/data/places.raw.ts` and `npm run verify:facilities`.
 - Demand is modelled from population, terrain and published national figures, not from bite reports.
-- Live rooms use a free public relay with no accounts: anyone with the room code can read and change the demo data. A private server with facility logins is the first step after the hackathon.
+- Live rooms have no accounts: anyone with the room code can read and change that room's demo data. Browsers can write only through one checked database function, but facility logins are the first step after the hackathon.
 
 **Not built**
 
-- Facility logins and a hosted database; DHIS2 and NIH supply integration. (The hospital console keeps an activity record and an undo, but anyone can open it.)
+- Facility logins; DHIS2 and NIH supply integration. (The hospital console keeps an activity record and an undo, but anyone can open it.)
 - Access for feature phones by missed call or voice menu. (A helper can send the destination and the vaccine dates by SMS.)
 - Fridge temperature sensors (the fridge status is a switch).
 
@@ -128,6 +130,29 @@ npm run train:intake         # language model for the intake box
 npm run train:availability   # stock-availability model
 npm run verify:facilities    # check public facilities against OpenStreetMap
 ```
+
+### Database (Supabase)
+
+The app is already pointed at the team's Supabase project (`src/cloud.ts`; the URL and publishable key are public by design). To set up a new project:
+
+```sh
+SUPABASE_ACCESS_TOKEN=sbp_... SUPABASE_PROJECT_REF=yourref npm run db:setup
+```
+
+This applies `supabase/migrations/001_biteline.sql` and loads the facility list from `src/data/places.ts`. Then set `VITE_SUPABASE_URL` and `VITE_SUPABASE_KEY` (see `.env.example`) before building. The access token is personal: never commit it.
+
+What the database holds:
+
+| Table or view | What it is |
+|---|---|
+| `rooms` | One row per live room: the shared state and its revision. Devices are told the moment it changes (Realtime). |
+| `facilities` | The 28 facilities, loaded from the app's own data. |
+| `stock_levels` | Current stock, fridge and doctor status per facility, per room. |
+| `cases` | Every patient journey ever started in a room, with its outcome. Kept after a demo reset. |
+| `activity_log` | Every stock change, fridge switch, delivery and outcome. |
+| `tehsil_stock`, `case_outcomes` | Views for the district office: who can treat a snakebite now, by tehsil; journeys by outcome. |
+
+Browsers can read; they write only through `push_world()`, which checks the shape and size of the state and keeps a write only if its revision is newer than the stored one, so two devices never end up disagreeing. A trigger writes each change out into the tables above. No names, phone numbers or patient locations are stored.
 
 ### Deploy
 
@@ -162,7 +187,10 @@ src/core/        decision logic, pure TypeScript, unit-tested
 src/data/        facilities, towns, help points, road-time matrix
 src/views/       Helper, Facility, Officer, Demo, Landing
 src/ui/          map, charts, shared components
-src/sync.ts      live rooms across devices
+src/sync.ts      live rooms across devices, through the database
+src/cloud.ts     the Supabase client, loaded only when a room is joined
+src/ui/Landing3D.tsx  the landing page's three.js scenes
+supabase/        database schema: tables, row-level security, the write function, views
 scripts/         build-geodata, train-intake, train-availability, verify-facilities
 docs/            refined idea and implementation plan
 ```
@@ -180,15 +208,16 @@ Disclosed as the competition rules require.
 | TypeScript | Type checking | Apache-2.0 |
 | Tailwind CSS, @tailwindcss/vite | Styling | MIT |
 | Zustand | State store with persistence | MIT |
+| @supabase/supabase-js | Live rooms: hosted database and realtime updates | MIT |
+| three, @react-three/fiber | The landing page's 3D scenes | MIT |
 | Leaflet, react-leaflet | Map | BSD-2-Clause, Hippocratic-2.1 |
 | highs (HiGHS compiled to WebAssembly) | Exact solver for the placement plan | MIT |
 | lucide-react | Icons | ISC |
-| mqtt | Live rooms: connects devices through a public message relay | MIT |
 | qrcode | QR code for joining a live room | MIT |
 | @fontsource-variable/overpass | Latin typeface (Overpass), self-hosted | OFL-1.1 |
 | @fontsource/noto-nastaliq-urdu | Urdu typeface (Noto Nastaliq Urdu), self-hosted | OFL-1.1 |
 | Vitest | Unit tests | MIT |
-| @types/react, @types/react-dom, @types/leaflet, @types/node, @types/qrcode | Type definitions | MIT |
+| @types/react, @types/react-dom, @types/leaflet, @types/node, @types/qrcode, @types/three | Type definitions | MIT |
 
 ### External services and APIs
 
@@ -197,14 +226,14 @@ Disclosed as the competition rules require.
 | OpenStreetMap tile server (`tile.openstreetmap.org`) | Runtime | Map background. © OpenStreetMap contributors | No |
 | OSRM public demo server (`router.project-osrm.org`) | Runtime and build time | Road travel times and the route line. The app falls back to offline estimates if it does not answer | No |
 | Nominatim (`nominatim.openstreetmap.org`) | Build time only | Refining place coordinates and checking that facilities exist | No |
-| Public MQTT relays (`test.mosquitto.org`, `broker.emqx.io`) | Runtime, only after someone starts or joins a live room | Carrying the shared demo state between devices | No |
+| Supabase (`nlztyiwhglfjdtufastb.supabase.co`): Postgres, REST API and Realtime | Runtime, only after someone starts or joins a live room | Storing the shared demo state and telling the other devices in the room | Publishable key, public by design |
 | Google Maps and WhatsApp | Runtime, only when the user taps the link | Turn-by-turn directions and sharing. These are plain links; no data is sent by the app | No |
 
 ### Browser features
 
 Geolocation (only if the user picks "My current location"), Web Speech (read-aloud when the device has a voice for the language; speech-to-text for the intake box where the browser offers it, which in Chrome sends the audio to Google), Service Worker and Cache Storage (offline use), Local Storage (state on this device).
 
-No analytics, no tracking, no accounts. What leaves the device: coordinates sent to the routing service to get road times, speech sent to the browser's recognition service if the microphone is used, and the demo state sent to the relay if a live room is joined. Typed text is understood on the device.
+No analytics, no tracking, no accounts. What leaves the device: coordinates sent to the routing service to get road times, speech sent to the browser's recognition service if the microphone is used, and the demo state sent to the database if a live room is joined. Typed text is understood on the device.
 
 ### AI assistance
 
@@ -212,7 +241,7 @@ This prototype was written with Claude Code, an AI coding assistant, which the c
 
 ### Prior work
 
-The team previously explored a related idea, "Antivenom Within Reach". No code from it is used. Everything in this repository was written during the build window (16 to 28 November 2026). New here: rabies and dog bites, live routing by stock and doctor, the confidence ranking, the facility loop with heads-up and holds, the fair-share placement model, the transfer engine, the three AI models and live rooms.
+The team previously explored a related idea, "Antivenom Within Reach". No code from it is used. Everything in this repository was written during the build window (16 to 28 November 2026). New here: rabies and dog bites, live routing by stock and doctor, the confidence ranking, the facility loop with heads-up and holds, the fair-share placement model, the transfer engine, the three AI models, live rooms in a hosted database, and the 3D landing page.
 
 ## Sources for the problem
 

@@ -17,6 +17,8 @@ function useRoute() {
   const [hash, setHash] = useState(() => window.location.hash);
   useEffect(() => {
     const onChange = () => {
+      // An in-page anchor (#problem) is not a screen: leave the route alone.
+      if (window.location.hash && !window.location.hash.startsWith('#/')) return;
       setHash(window.location.hash);
       window.scrollTo(0, 0);
     };
@@ -29,7 +31,16 @@ function useRoute() {
 
 export default function App() {
   const { path, params } = useRoute();
+  // Keyed by screen, so each one settles in when it opens. Not the emergency screen: it appears
+  // at once, and a moving wrapper would briefly carry its fixed 1122 button with it.
+  return (
+    <div key={path} className={path === '/help' ? undefined : 'screen-in'}>
+      <Screen path={path} params={params} />
+    </div>
+  );
+}
 
+function Screen({ path, params }: { path: string; params: URLSearchParams }) {
   if (path === '/help') return <Helper />;
   return (
     <Suspense fallback={<Opening />}>

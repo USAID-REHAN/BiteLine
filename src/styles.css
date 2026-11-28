@@ -1,40 +1,46 @@
 @import 'tailwindcss';
 
 /*
-  BiteLine design language: public wayfinding.
+  BiteLine design language: night wayfinding.
 
-  Road and hospital signs are read by everyone, in a hurry, in two scripts. So: one deep green
-  for "go here", white for calm working surfaces, large plain type, a white keyline on anything
-  that is a destination. Red belongs to the 1122 call and to "cannot treat". Amber means "check
-  first". Blue means cold chain and information. Nothing is decorated that does not direct.
+  Read by everyone, in a hurry, in two scripts. One deep indigo for "go here", glowing like a
+  lit sign at night; white for calm working surfaces; large plain type; a white keyline on
+  anything that is a destination. Aqua is the cold chain. Rose belongs to the 1122 call and to
+  "cannot treat". Amber means "check first". Motion explains a change and never hides content.
 */
 @theme {
   --font-sans: 'Overpass Variable', 'Segoe UI', system-ui, sans-serif;
   --font-urdu: 'Noto Nastaliq Urdu', 'Jameel Noori Nastaleeq', 'Urdu Typesetting', serif;
 
-  --color-sign: #0a5c3a;
-  --color-sign-deep: #063b27;
-  --color-sign-night: #042a1c;
-  --color-sign-mid: #1e8a5a;
-  --color-sign-soft: #dcefe5;
-  --color-sign-tint: #f0f7f3;
-  --color-ink: #0d1b14;
-  --color-ink-2: #3f5248;
-  --color-ink-3: #6c7c74;
-  --color-page: #f5f7f6;
-  --color-line: #dde5e0;
-  --color-amber: #f2b705;
-  --color-amber-deep: #7a5600;
-  --color-amber-soft: #fff4cf;
-  --color-rescue: #d62839;
-  --color-rescue-deep: #a31422;
-  --color-rescue-soft: #fde8ea;
-  --color-cold: #1463b0;
-  --color-cold-soft: #e3eefa;
-  --color-none: #c9d2cd;
+  --color-sign: #4f46e5;
+  --color-sign-deep: #1e1b4b;
+  --color-sign-night: #0c0a24;
+  --color-sign-mid: #6d6af8;
+  --color-sign-soft: #e4e4ff;
+  --color-sign-tint: #f3f3ff;
+  --color-ink: #13122b;
+  --color-ink-2: #46455f;
+  --color-ink-3: #67667f;
+  --color-page: #f5f5fa;
+  --color-line: #e1e1ec;
+  --color-amber: #fbbf24;
+  --color-amber-deep: #7a4b00;
+  --color-amber-soft: #fff3d1;
+  --color-rescue: #e11d48;
+  --color-rescue-deep: #9f1239;
+  --color-rescue-soft: #ffe4ea;
+  --color-cold: #0e7490;
+  --color-cold-soft: #dcf5fa;
+  --color-aqua: #22d3ee;
+  --color-violet: #a78bfa;
+  --color-none: #cfd0dd;
 
-  --shadow-lift: 0 24px 48px -24px rgb(6 59 39 / 0.45), 0 2px 6px rgb(6 59 39 / 0.08);
-  --shadow-soft: 0 1px 2px rgb(13 27 20 / 0.05), 0 8px 24px -16px rgb(13 27 20 / 0.18);
+  --shadow-lift: 0 24px 48px -24px rgb(30 27 75 / 0.5), 0 2px 6px rgb(30 27 75 / 0.08);
+  --shadow-soft: 0 1px 2px rgb(19 18 43 / 0.05), 0 8px 24px -16px rgb(19 18 43 / 0.2);
+  --shadow-glow: 0 0 0 1px rgb(109 106 248 / 0.25), 0 18px 40px -18px rgb(79 70 229 / 0.6);
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 html {
@@ -50,6 +56,10 @@ body {
   font-feature-settings: 'tnum' 1;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: rgb(109 106 248 / 0.28);
 }
 
 h1,
@@ -80,7 +90,7 @@ h3 {
 }
 
 :focus-visible {
-  outline: 3px solid var(--color-cold);
+  outline: 3px solid var(--color-aqua);
   outline-offset: 2px;
   border-radius: 6px;
 }
@@ -101,6 +111,9 @@ button:disabled {
 /* ---------------------------------------------------------------- buttons */
 
 .btn {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -112,11 +125,40 @@ button:disabled {
   font-size: 16px;
   line-height: 1.2;
   border: 1.5px solid transparent;
-  transition: background-color 0.15s, border-color 0.15s, transform 0.08s;
   text-decoration: none;
+  transition:
+    background-color 0.2s var(--ease-out),
+    border-color 0.2s var(--ease-out),
+    box-shadow 0.3s var(--ease-out),
+    color 0.2s var(--ease-out),
+    transform 0.3s var(--ease-out);
 }
-.btn:active {
-  transform: scale(0.985);
+.btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+.btn:active:not(:disabled) {
+  transform: translateY(0) scale(0.98);
+  transition-duration: 0.08s;
+}
+/* A light sweep across filled buttons on hover. */
+.btn-primary::after,
+.btn-light::after,
+.btn-danger::after,
+.btn-dark::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(105deg, transparent 35%, rgb(255 255 255 / 0.3) 50%, transparent 65%);
+  transform: translateX(-120%);
+  transition: transform 0.75s var(--ease-out);
+  pointer-events: none;
+}
+.btn-primary:hover::after,
+.btn-light:hover::after,
+.btn-danger:hover::after,
+.btn-dark:hover::after {
+  transform: translateX(120%);
 }
 .btn-lg {
   min-height: 56px;
@@ -124,18 +166,20 @@ button:disabled {
   border-radius: 14px;
 }
 .btn-primary {
-  background: var(--color-sign);
+  background: linear-gradient(135deg, #5b52f0, var(--color-sign) 55%, #4338ca);
   color: #fff;
+  box-shadow: 0 10px 22px -12px rgb(79 70 229 / 0.85);
 }
 .btn-primary:hover {
-  background: var(--color-sign-deep);
+  background: linear-gradient(135deg, #4f46e5, #4338ca 55%, #3730a3);
+  box-shadow: 0 16px 30px -14px rgb(79 70 229 / 0.95);
 }
 .btn-dark {
   background: var(--color-ink);
   color: #fff;
 }
 .btn-dark:hover {
-  background: #1c2e25;
+  background: #26244a;
 }
 .btn-quiet {
   background: #fff;
@@ -143,49 +187,56 @@ button:disabled {
   border-color: var(--color-line);
 }
 .btn-quiet:hover {
-  border-color: var(--color-ink-3);
-  background: var(--color-page);
+  border-color: var(--color-sign-mid);
+  background: var(--color-sign-tint);
 }
 .btn-light {
   background: #fff;
   color: var(--color-sign-deep);
 }
 .btn-light:hover {
-  background: var(--color-sign-soft);
+  background: #fff;
+  box-shadow: 0 14px 34px -12px rgb(34 211 238 / 0.7);
 }
 .btn-ghost-light {
-  background: transparent;
+  background: rgb(255 255 255 / 0.04);
   color: #fff;
-  border-color: rgb(255 255 255 / 0.45);
+  border-color: rgb(255 255 255 / 0.4);
+  backdrop-filter: blur(6px);
 }
 .btn-ghost-light:hover {
-  background: rgb(255 255 255 / 0.1);
+  background: rgb(255 255 255 / 0.12);
   border-color: #fff;
 }
 .btn-danger {
-  background: var(--color-rescue);
+  background: linear-gradient(135deg, #f43f5e, var(--color-rescue));
   color: #fff;
+  box-shadow: 0 10px 22px -12px rgb(225 29 72 / 0.8);
 }
 .btn-danger:hover {
   background: var(--color-rescue-deep);
+  box-shadow: 0 14px 28px -14px rgb(225 29 72 / 0.85);
 }
 .btn:disabled {
   background: var(--color-line);
   color: var(--color-ink-3);
   border-color: transparent;
+  box-shadow: none;
   transform: none;
 }
 
 /* ------------------------------------------------------------------- sign */
 
-/* A destination. Green board, white keyline set in from the edge, like the signs on the M-2. */
+/* A destination. A lit indigo board with a white keyline set in from the edge, like a road sign. */
 .sign {
   position: relative;
-  background: var(--color-sign);
+  background:
+    radial-gradient(120% 140% at 100% 0%, rgb(34 211 238 / 0.24), transparent 55%),
+    linear-gradient(140deg, #5b52f0, var(--color-sign) 50%, #3f37c9);
   color: #fff;
   border-radius: 20px;
   padding: 22px 24px;
-  box-shadow: 0 1px 0 rgb(255 255 255 / 0.12) inset, 0 14px 28px -18px rgb(6 59 39 / 0.7);
+  box-shadow: 0 1px 0 rgb(255 255 255 / 0.14) inset, 0 14px 28px -18px rgb(30 27 75 / 0.8);
 }
 .sign::before {
   content: '';
@@ -196,15 +247,19 @@ button:disabled {
   pointer-events: none;
 }
 .sign--blue {
-  background: #164e96;
+  background:
+    radial-gradient(120% 140% at 100% 0%, rgb(167 139 250 / 0.25), transparent 55%),
+    linear-gradient(140deg, #0891b2, var(--color-cold));
 }
 button.sign,
 a.sign {
-  transition: transform 0.1s, background-color 0.15s;
+  transition: transform 0.3s var(--ease-out), box-shadow 0.3s var(--ease-out), filter 0.2s;
 }
 button.sign:hover,
 a.sign:hover {
-  background: #0b6641;
+  transform: translateY(-2px);
+  filter: brightness(1.06);
+  box-shadow: 0 1px 0 rgb(255 255 255 / 0.14) inset, 0 22px 36px -18px rgb(79 70 229 / 0.85);
 }
 button.sign:active,
 a.sign:active {
@@ -217,14 +272,53 @@ a.sign:active {
   background: #fff;
   border: 1px solid var(--color-line);
   border-radius: 16px;
+  transition: box-shadow 0.35s var(--ease-out), border-color 0.35s var(--ease-out), transform 0.35s var(--ease-out);
+}
+a.panel:hover,
+button.panel:hover {
+  border-color: rgb(109 106 248 / 0.45);
+  box-shadow: var(--shadow-glow);
 }
 
-/* A deep-green band: page heroes and summaries. */
+/* The deep band: page heroes and summaries. Its light drifts slowly, like a night sky. */
 .band {
   background:
-    radial-gradient(1200px 400px at 85% -10%, rgb(30 138 90 / 0.35), transparent 60%),
-    var(--color-sign-deep);
+    radial-gradient(900px 380px at 88% -12%, rgb(34 211 238 / 0.2), transparent 62%),
+    radial-gradient(1100px 460px at 8% -30%, rgb(167 139 250 / 0.28), transparent 60%),
+    linear-gradient(180deg, #1e1b4b, #17153d);
+  background-size: 140% 140%, 140% 140%, 100% 100%;
+  animation: aurora 18s ease-in-out infinite alternate;
   color: #fff;
+}
+@keyframes aurora {
+  from {
+    background-position: 0% 0%, 100% 0%, 0 0;
+  }
+  to {
+    background-position: 30% 20%, 70% 30%, 0 0;
+  }
+}
+
+/* Frosted glass, for cards that sit over the 3D scenes. */
+.glass {
+  background: linear-gradient(160deg, rgb(255 255 255 / 0.12), rgb(255 255 255 / 0.04));
+  border: 1px solid rgb(255 255 255 / 0.14);
+  backdrop-filter: blur(14px) saturate(1.3);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+}
+
+.text-gradient {
+  background: linear-gradient(100deg, #fff 10%, #c7d2fe 40%, var(--color-aqua) 75%, var(--color-violet));
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shine 8s linear infinite;
+}
+@keyframes shine {
+  to {
+    background-position: 200% center;
+  }
 }
 
 .field {
@@ -237,12 +331,18 @@ a.sign:active {
   font-size: 16px;
   font-weight: 600;
   color: var(--color-ink);
+  transition: border-color 0.2s var(--ease-out), box-shadow 0.2s var(--ease-out);
 }
 .field:hover {
   border-color: var(--color-ink-3);
 }
+.field:focus {
+  outline: none;
+  border-color: var(--color-sign);
+  box-shadow: 0 0 0 4px rgb(79 70 229 / 0.15);
+}
 
-/* Underline tabs. */
+/* Underline tabs: the line slides in under the chosen one. */
 .tab {
   position: relative;
   padding: 0.75rem 0.25rem;
@@ -250,6 +350,18 @@ a.sign:active {
   font-size: 15px;
   color: var(--color-ink-3);
   white-space: nowrap;
+  transition: color 0.2s var(--ease-out);
+}
+.tab::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: linear-gradient(90deg, var(--color-sign), var(--color-sign-mid));
+  transform: scaleX(0);
+  transition: transform 0.35s var(--ease-out);
 }
 .tab:hover {
   color: var(--color-ink);
@@ -258,13 +370,7 @@ a.sign:active {
   color: var(--color-ink);
 }
 .tab[aria-selected='true']::after {
-  content: '';
-  position: absolute;
-  inset-inline: 0;
-  bottom: 0;
-  height: 3px;
-  border-radius: 3px 3px 0 0;
-  background: var(--color-sign);
+  transform: scaleX(1);
 }
 
 /* Details on demand: methodology lives behind a quiet disclosure, not in the way. */
@@ -277,6 +383,7 @@ details.more > summary {
   font-size: 14px;
   font-weight: 600;
   color: var(--color-ink-3);
+  transition: color 0.2s;
 }
 details.more > summary::-webkit-details-marker {
   display: none;
@@ -287,6 +394,23 @@ details.more > summary:hover {
 details.more[open] > summary {
   color: var(--color-ink);
   margin-bottom: 0.5rem;
+}
+details.more[open] > div {
+  animation: rise 0.3s var(--ease-out) 1;
+}
+
+/* A menu that opens from the app bar. */
+details[open] > .menu-pop {
+  animation: pop 0.28s var(--ease-out) 1;
+  transform-origin: top right;
+}
+@keyframes pop {
+  from {
+    transform: translateY(-6px) scale(0.97);
+  }
+  to {
+    transform: none;
+  }
 }
 
 /* ------------------------------------------------------------------ motion */
@@ -326,37 +450,155 @@ details.more[open] > summary {
 */
 @keyframes rise {
   from {
-    transform: translateY(6px);
+    transform: translateY(8px);
   }
   to {
     transform: none;
   }
 }
 .enter {
-  animation: rise 0.24s ease-out 1;
+  animation: rise 0.36s var(--ease-out) 1;
+}
+
+/* Every screen settles in when it opens. Movement only, for the same reason. */
+@keyframes screen-in {
+  from {
+    transform: translateY(14px) scale(0.995);
+  }
+  to {
+    transform: none;
+  }
+}
+.screen-in {
+  animation: screen-in 0.55s var(--ease-out) 1;
+}
+
+/* Lists arrive one item after another. */
+.stagger > * {
+  animation: rise 0.5s var(--ease-out) 1 backwards;
+}
+.stagger > *:nth-child(2) {
+  animation-delay: 0.05s;
+}
+.stagger > *:nth-child(3) {
+  animation-delay: 0.1s;
+}
+.stagger > *:nth-child(4) {
+  animation-delay: 0.15s;
+}
+.stagger > *:nth-child(5) {
+  animation-delay: 0.2s;
+}
+.stagger > *:nth-child(n + 6) {
+  animation-delay: 0.25s;
 }
 
 @keyframes pulse-ring {
   0% {
-    box-shadow: 0 0 0 0 rgb(242 183 5 / 0.55);
+    box-shadow: 0 0 0 0 rgb(251 191 36 / 0.55);
   }
   100% {
-    box-shadow: 0 0 0 10px rgb(242 183 5 / 0);
+    box-shadow: 0 0 0 10px rgb(251 191 36 / 0);
   }
 }
 .live-dot {
   animation: pulse-ring 1.8s ease-out infinite;
 }
 
+/*
+  Landing page only: sections fade up as they scroll into view. The class is added by script
+  only after it has checked the browser can reveal them again, so content is never stuck hidden.
+*/
+.reveal-ready .reveal {
+  opacity: 0;
+  transform: translateY(28px);
+  transition:
+    opacity 0.9s var(--ease-out),
+    transform 0.9s var(--ease-out);
+  transition-delay: var(--d, 0s);
+}
+.reveal-ready .reveal.is-in {
+  opacity: 1;
+  transform: none;
+}
+
+@keyframes float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-10px);
+  }
+}
+.float {
+  animation: float 6s ease-in-out infinite;
+}
+
+/* A card that leans toward the pointer. The angles are set from script as --rx and --ry. */
+.tilt {
+  transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateZ(0);
+  transform-style: preserve-3d;
+  transition: transform 0.5s var(--ease-out), box-shadow 0.4s var(--ease-out);
+  will-change: transform;
+}
+.tilt:hover {
+  transition: transform 0.12s linear, box-shadow 0.4s var(--ease-out);
+}
+.tilt-glare {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(420px circle at var(--gx, 50%) var(--gy, 50%), rgb(255 255 255 / 0.18), transparent 45%);
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+.tilt:hover .tilt-glare {
+  opacity: 1;
+}
+
+/* A slowly scrolling row of facts. */
+@keyframes marquee {
+  to {
+    transform: translateX(-50%);
+  }
+}
+.marquee {
+  animation: marquee 40s linear infinite;
+}
+
+@keyframes spin-slow {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .flash,
   .route-line,
   .enter,
-  .live-dot {
+  .screen-in,
+  .stagger > *,
+  .live-dot,
+  .band,
+  .text-gradient,
+  .float,
+  .marquee,
+  details[open] > .menu-pop,
+  details.more[open] > div {
     animation: none;
   }
   .route-line {
     stroke-dasharray: none;
+  }
+  .reveal-ready .reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+  .tilt {
+    transform: none !important;
   }
   html {
     scroll-behavior: auto;
@@ -367,12 +609,12 @@ details.more[open] > summary {
 
 .leaflet-container {
   font-family: var(--font-sans);
-  background: #e9eeeb;
+  background: #ecebf5;
   z-index: 0;
 }
 /* Tone the basemap down so our dots and the route lead. */
 .map-roads .leaflet-tile-pane {
-  filter: saturate(0.55) brightness(1.04) contrast(0.96);
+  filter: saturate(0.5) brightness(1.04) contrast(0.96) hue-rotate(8deg);
 }
 .map-quiet .leaflet-tile-pane {
   filter: grayscale(0.92) brightness(1.1) contrast(0.86);
@@ -385,14 +627,14 @@ details.more[open] > summary {
   border: 0;
   border-radius: 8px;
   padding: 4px 8px;
-  box-shadow: 0 4px 14px rgb(13 27 20 / 0.18);
+  box-shadow: 0 4px 14px rgb(19 18 43 / 0.18);
 }
 .leaflet-tooltip::before {
   display: none;
 }
 .leaflet-control-zoom {
   border: 0 !important;
-  box-shadow: 0 2px 10px rgb(13 27 20 / 0.16) !important;
+  box-shadow: 0 2px 10px rgb(19 18 43 / 0.16) !important;
   border-radius: 10px !important;
   overflow: hidden;
 }
@@ -403,6 +645,9 @@ details.more[open] > summary {
 .leaflet-control-attribution {
   font-size: 10px !important;
   background: rgb(255 255 255 / 0.75) !important;
+}
+.leaflet-interactive {
+  transition: fill-opacity 0.3s, stroke-width 0.3s;
 }
 
 table {
@@ -423,5 +668,10 @@ input[type='range'] {
 @media print {
   .no-print {
     display: none !important;
+  }
+  /* Sections not yet scrolled into view must still print. */
+  .reveal-ready .reveal {
+    opacity: 1;
+    transform: none;
   }
 }

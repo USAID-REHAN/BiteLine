@@ -5,8 +5,8 @@
   "start_url": "./#/help",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#eef2ef",
-  "theme_color": "#0a5c3a",
+  "background_color": "#f5f5fa",
+  "theme_color": "#4f46e5",
   "lang": "ur",
   "dir": "auto",
   "icons": [{ "src": "./icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
