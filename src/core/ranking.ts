@@ -1,6 +1,6 @@
 import { availabilityProbability, type Trust } from './availability';
 import {
-  AGE_BANDS_H, ARV_VISITS_PER_VIAL, ASV_VIALS_PER_COURSE, DAY_END, DAY_START, MAX_TRAVEL_MIN, ONE_REPORT_FACTOR, REPORT_OUT_HOURS, REPORTS_TO_BLOCK,
+  AGE_BANDS_H, ARV_VISITS_PER_VIAL, ASV_VIALS_PER_COURSE, DAY_END, DAY_START, MAX_TRAVEL_MIN, ONE_REPORT_FACTOR, RECHECK_FACTOR, REPORT_OUT_HOURS, REPORTS_TO_BLOCK,
   VACCINE_FIRST_MIN_SAVING,
 } from './constants';
 import type { Bite, Facility, FacilityState, Hold, Med, Need } from './types';
@@ -8,7 +8,7 @@ import type { Bite, Facility, FacilityState, Hold, Med, Need } from './types';
 const HOUR_MS = 3_600_000;
 
 export type BlockReason = 'no_stock' | 'not_enough' | 'no_doctor_now' | 'fridge' | 'reported_out';
-export type ReasonKey = 'in_stock' | 'doctor_now' | 'fresh' | 'ageing' | 'stale' | 'patient_confirmed' | 'one_report' | 'last_units' | 'free';
+export type ReasonKey = 'in_stock' | 'doctor_now' | 'fresh' | 'ageing' | 'stale' | 'recheck' | 'patient_confirmed' | 'one_report' | 'last_units' | 'free';
 
 export interface RankInput {
   bite: Bite;
@@ -39,7 +39,9 @@ export interface Option {
   stale: boolean;
   /** One patient has reported the medicine missing and staff have not answered yet. */
   reported: boolean;
-  /** Old count or an unanswered report: worth a phone call before setting out. */
+  /** The fridge failed earlier and staff have not re-checked the medicine since. */
+  recheck: boolean;
+  /** Old count, an unanswered report or an unchecked fridge failure: worth a phone call before setting out. */
   callFirst: boolean;
   available: Need;
   reasons: ReasonKey[];
@@ -85,6 +87,16 @@ export function needFor(bite: Bite, patients: number, category: 2 | 3 | null): N
 export function onDuty(f: Facility, s: FacilityState, hour: number): boolean {
   if (!s.doctorPresent) return false;
   return f.doctor === '24h' || (hour >= DAY_START && hour < DAY_END);
+}
+
+/**
+ * Why a facility cannot treat anyone right now, whatever its stock: a failed fridge or no doctor
+ * on duty. The ranking sets such places aside, and a family already on the way is told at once.
+ */
+export function cannotTreatNow(f: Facility, s: FacilityState, hour: number): 'fridge' | 'no_doctor_now' | null {
+  if (!s.fridgeOk) return 'fridge';
+  if (!onDuty(f, s, hour)) return 'no_doctor_now';
+  return null;
 }
 
 /** Stock on the shelf minus what is being held for patients already on the way. */
@@ -168,8 +180,7 @@ export function rankFacilities(input: RankInput): RankResult {
     let med: Med | undefined;
     if ((med = meds.find((m) => avail[m] === 0))) why = 'no_stock';
     else if ((med = meds.find((m) => activeReports(s, m, now) >= REPORTS_TO_BLOCK))) why = 'reported_out';
-    else if (!s.fridgeOk) why = 'fridge';
-    else if (!onDuty(f, s, hour)) why = 'no_doctor_now';
+    else if ((why = cannotTreatNow(f, s, hour))) med = undefined;
     else if ((med = meds.find((m) => avail[m] < need[m]!))) why = 'not_enough';
 
     if (why) {
@@ -186,7 +197,8 @@ export function rankFacilities(input: RankInput): RankResult {
   const options: Option[] = candidates.map(({ f, s, avail, t }) => {
     const ageHours = dataAgeHours(s, now);
     const reported = meds.some((m) => activeReports(s, m, now) > 0);
-    const conf = Math.min(
+    const recheck = !!s.recheck;
+    const conf = (recheck ? RECHECK_FACTOR : 1) * Math.min(
       ...meds.map((m) =>
         confidence(avail[m], need[m]!, ageHours, {
           reports: activeReports(s, m, now),
@@ -201,6 +213,7 @@ export function rankFacilities(input: RankInput): RankResult {
     const stale = isStale(ageHours);
     const reasons: ReasonKey[] = ['in_stock', 'doctor_now'];
     if (reported) reasons.push('one_report');
+    else if (recheck) reasons.push('recheck');
     else if (s.verifiedAt != null && s.verifiedAt >= s.updatedAt) reasons.push('patient_confirmed');
     else reasons.push(stale ? 'stale' : ageHours > AGE_BANDS_H[1] ? 'ageing' : 'fresh');
     if (meds.some((m) => avail[m] < need[m]! * 2)) reasons.push('last_units');
@@ -214,7 +227,8 @@ export function rankFacilities(input: RankInput): RankResult {
       ageHours,
       stale,
       reported,
-      callFirst: stale || reported,
+      recheck,
+      callFirst: stale || reported || recheck,
       available: Object.fromEntries(meds.map((m) => [m, avail[m]])) as Need,
       reasons,
     };

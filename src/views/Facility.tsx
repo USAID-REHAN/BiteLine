@@ -1,4 +1,4 @@
-import { BadgeCheck, Check, Dog, History, Stethoscope, ThermometerSnowflake, TriangleAlert, Undo2, Users, X } from 'lucide-react';
+import { BadgeCheck, Check, Dog, History, PackageCheck, Stethoscope, ThermometerSnowflake, Truck, TriangleAlert, Undo2, Users, X } from 'lucide-react';
 import { reliability } from '../core/availability';
 import { ASV_VIALS_PER_COURSE, MED_LABEL, REPORT_OUT_HOURS } from '../core/constants';
 import { activeReports, dataAgeHours } from '../core/ranking';
@@ -6,9 +6,10 @@ import type { Case, FacilityKind, Med } from '../core/types';
 import { lastUndoable } from '../core/world';
 import { FACILITIES, FACILITY_BY_ID, TEHSILS } from '../data/places';
 import { formatAge, formatClock, MED_NAME } from '../i18n';
+import { useAnnounceConsole } from '../presence';
 import { useHour, useNow, useStore } from '../store';
 import { Pill, SnakeGlyph, Stepper, Toggle } from '../ui/bits';
-import { PageBand } from '../ui/chrome';
+import { isEmbedded, PageBand } from '../ui/chrome';
 
 const KIND_LABEL: Record<FacilityKind, string> = {
   teaching: 'Teaching hospital', dhq: 'District hospital', thq: 'Tehsil hospital', rhc: 'Rural health centre', cantonment: 'Cantonment hospital', private: 'Private hospital',
@@ -36,9 +37,11 @@ export default function Facility({ facilityId, onSelect }: { facilityId: string;
   const id = facility.id;
   const world = useStore((s) => s.world);
   const state = world.states[id];
-  const { adjustStock, setFridge, setDoctor, confirmCounts, ackCase, resolveCase, undoLast } = useStore.getState();
+  const { adjustStock, setFridge, setDoctor, confirmCounts, ackCase, resolveCase, undoLast, receiveIncoming } = useStore.getState();
   const now = useNow(10_000);
   const hour = useHour();
+  // Lets a phone on this same device know that a hospital console is really listening.
+  useAnnounceConsole();
 
   const mine = world.cases.filter((c) => c.facilityId === id);
   const open = mine.filter((c) => c.status === 'enroute' || c.status === 'ack');
@@ -69,7 +72,7 @@ export default function Facility({ facilityId, onSelect }: { facilityId: string;
     return { hint: 'vials', tone: 'ok' };
   };
 
-  const freshTone = age > 48 ? 'bad' : age > 24 ? 'warn' : 'ok';
+  const freshTone = state.recheck ? 'warn' : age > 48 ? 'bad' : age > 24 ? 'warn' : 'ok';
 
   return (
     <div className="min-h-dvh bg-page">
@@ -127,21 +130,45 @@ export default function Facility({ facilityId, onSelect }: { facilityId: string;
           </div>
         )}
 
-        <div className="grid gap-8 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-          <section className="min-w-0">
+        {/* Two columns from 820px, so on the demo page "Patients on the way" is in view without scrolling. */}
+        <div className="grid gap-8 min-[820px]:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+          <section className="flex min-w-0 flex-col">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-[22px] font-extrabold text-ink">On the shelf now</h2>
               <Pill tone={freshTone}>
                 {freshTone === 'ok' ? <Check size={13} strokeWidth={3} /> : <TriangleAlert size={13} />}
-                Confirmed {formatAge(age, 'en')} ago
+                {state.recheck ? 'Not re-checked since the fridge failed' : `Confirmed ${formatAge(age, 'en')} ago`}
               </Pill>
             </div>
 
-            <div className="mt-4 grid gap-4 md:grid-cols-3">
+            <div className="mt-4 grid gap-4 sm:grid-cols-3 min-[820px]:grid-cols-1 min-[1100px]:grid-cols-3">
               <Stepper label={MED_LABEL.asv} sub={MED_NAME.asv.ur} {...tile('asv')} value={state.stock.asv} onStep={(d) => adjustStock(id, 'asv', d)} bigStep={ASV_VIALS_PER_COURSE} flashKey={`asv-${state.stock.asv}`} />
               <Stepper label={MED_LABEL.arv} sub={MED_NAME.arv.ur} {...tile('arv')} value={state.stock.arv} onStep={(d) => adjustStock(id, 'arv', d)} flashKey={`arv-${state.stock.arv}`} />
               <Stepper label={MED_LABEL.rig} sub={MED_NAME.rig.ur} {...tile('rig')} value={state.stock.rig} onStep={(d) => adjustStock(id, 'rig', d)} flashKey={`rig-${state.stock.rig}`} />
             </div>
+
+            {state.incoming.length > 0 && (
+              <div className="mt-4 grid gap-2">
+                {state.incoming.map((d) => (
+                  <div key={d.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-cold-soft px-5 py-3">
+                    <p className="flex min-w-0 items-start gap-2.5 text-[15.5px] text-ink">
+                      <Truck size={19} className="mt-0.5 shrink-0 text-cold" />
+                      <span>
+                        <strong>
+                          {d.vials} {MED_LABEL[d.med].toLowerCase()}
+                        </strong>{' '}
+                        on the way from {FACILITY_BY_ID[d.from]?.name ?? d.from}, arriving about {formatClock(d.arriveAt)}.{' '}
+                        <span className="text-ink-2">Not counted until you confirm it arrived.</span>
+                      </span>
+                    </p>
+                    <button type="button" onClick={() => receiveIncoming(id, d.id)} className="btn bg-cold !min-h-10 shrink-0 !px-4 !text-[15px] text-white hover:brightness-95">
+                      <PackageCheck size={17} />
+                      <Bi en="Received" ur="وصول ہو گیا" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {undoable && (
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-ink px-5 py-3 text-white">
@@ -157,11 +184,15 @@ export default function Facility({ facilityId, onSelect }: { facilityId: string;
 
             <div className={`mt-4 flex flex-wrap items-center justify-between gap-4 rounded-2xl px-5 py-4 ${freshTone === 'ok' ? 'bg-sign-tint ring-1 ring-sign-soft ring-inset' : 'bg-amber-soft'}`}>
               <div className="min-w-0">
-                <p className="text-[16px] font-bold text-ink">{freshTone === 'ok' ? 'Counts are up to date' : 'Counts need confirming'}</p>
+                <p className="text-[16px] font-bold text-ink">
+                  {state.recheck ? 'Check the medicine: the fridge was off' : freshTone === 'ok' ? 'Counts are up to date' : 'Counts need confirming'}
+                </p>
                 <p className="text-[14.5px] text-ink-2">
-                  {freshTone === 'bad'
-                    ? 'Nobody has confirmed these for over two days, so families are sent here less often.'
-                    : 'If the numbers above match the shelf, confirm with one tap. Fresh counts send patients to you first.'}
+                  {state.recheck
+                    ? 'Medicine kept outside 2 to 8 °C may be spoiled. Until you check it and confirm, families are asked to call before coming.'
+                    : freshTone === 'bad'
+                      ? 'Nobody has confirmed these for over two days, so families are sent here less often.'
+                      : 'If the numbers above match the shelf, confirm with one tap. Fresh counts send patients to you first.'}
                 </p>
               </div>
               <button type="button" onClick={() => confirmCounts(id)} className="btn btn-primary shrink-0">
@@ -170,8 +201,10 @@ export default function Facility({ facilityId, onSelect }: { facilityId: string;
               </button>
             </div>
 
-            <h2 className="mt-8 text-[22px] font-extrabold text-ink">Can you treat patients right now?</h2>
-            <div className="mt-4 grid gap-4 md:grid-cols-2">
+            {/* On the demo page the switches come first: they are what the walk-through uses. */}
+            <div className={isEmbedded() ? 'order-first mb-8' : 'mt-8'}>
+            <h2 className="text-[22px] font-extrabold text-ink">Can you treat patients right now?</h2>
+            <div className="mt-4 grid gap-4 sm:grid-cols-2 min-[820px]:grid-cols-1 min-[1100px]:grid-cols-2">
               <Toggle
                 icon={<ThermometerSnowflake size={20} />}
                 label="Medicine fridge"
@@ -188,6 +221,7 @@ export default function Facility({ facilityId, onSelect }: { facilityId: string;
                 onText="Present now"
                 offText={closedNow ? 'Closed at this hour' : 'Away: patients sent elsewhere'}
               />
+            </div>
             </div>
 
             {answered > 0 && (
@@ -219,7 +253,7 @@ export default function Facility({ facilityId, onSelect }: { facilityId: string;
                     <div className="flex items-center justify-between gap-3 bg-sign px-5 py-3 text-white">
                       <span className="flex items-center gap-2.5 text-[17px] font-bold">
                         {c.bite === 'snake' ? <SnakeGlyph className="h-6 w-6" /> : <Dog size={22} />}
-                        {c.bite === 'snake' ? 'Snake bite' : `Dog bite, category ${c.category}`}
+                        {c.bite === 'snake' ? 'Snake bite' : `Animal bite, category ${c.category}`}
                       </span>
                       <span className="text-[26px] leading-none font-extrabold tabular-nums">
                         {c.etaMin} <span className="text-[14px] font-bold">min</span>
@@ -240,8 +274,14 @@ export default function Facility({ facilityId, onSelect }: { facilityId: string;
                           Your count dropped below what was held for them. They have been told to check again.
                         </p>
                       )}
+                      {c.flag === 'cannot_treat' && (
+                        <p className="mt-3 flex items-start gap-2 rounded-xl bg-rescue-soft px-3 py-2 text-[14.5px] font-semibold text-rescue-deep">
+                          <TriangleAlert size={16} className="mt-0.5 shrink-0" />
+                          Your fridge or doctor status changed after they set off. Their phone now shows them other places.
+                        </p>
+                      )}
                       <div className="mt-4 grid gap-2">
-                        {c.status === 'enroute' ? (
+                        {c.flag ? null : c.status === 'enroute' ? (
                           <button type="button" onClick={() => ackCase(c.id)} className="btn btn-dark">
                             <Bi en="Tell them we are ready" ur="ہم تیار ہیں" />
                           </button>

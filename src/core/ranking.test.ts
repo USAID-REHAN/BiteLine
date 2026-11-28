@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { availableUnits, confidence, needFor, onDuty, rankFacilities, type RankInput } from './ranking';
+import { availableUnits, cannotTreatNow, confidence, needFor, onDuty, rankFacilities, type RankInput } from './ranking';
 import type { Facility, FacilityState, Hold, Med } from './types';
 
 const NOW = Date.UTC(2026, 10, 28, 9, 0, 0);
@@ -13,7 +13,7 @@ const fac = (id: string, over: Partial<Facility> = {}): Facility => ({
 const state = (stock: Partial<Record<Med, number>>, over: Partial<FacilityState> = {}): FacilityState => ({
   stock: { asv: 0, arv: 0, rig: 0, ...stock },
   expiry: { asv: null, arv: null, rig: null },
-  fridgeOk: true, doctorPresent: true, updatedAt: NOW - HOUR, verifiedAt: null, reportedOut: {}, reports: {}, trust: { ok: 0, bad: 0 }, ...over,
+  fridgeOk: true, doctorPresent: true, updatedAt: NOW - HOUR, verifiedAt: null, reportedOut: {}, reports: {}, trust: { ok: 0, bad: 0 }, recheck: false, incoming: [], ...over,
 });
 
 function rank(
@@ -30,6 +30,24 @@ function rank(
     ...over,
   });
 }
+
+describe('cannotTreatNow (checked again for a family already on the way)', () => {
+  it('says nothing when the fridge works and a doctor is on duty', () => {
+    expect(cannotTreatNow(fac('a'), state({ arv: 5 }), 12)).toBeNull();
+  });
+  it('reports a failed fridge', () => {
+    expect(cannotTreatNow(fac('a'), state({ arv: 5 }, { fridgeOk: false }), 12)).toBe('fridge');
+  });
+  it('reports a doctor who has left', () => {
+    expect(cannotTreatNow(fac('a'), state({ arv: 5 }, { doctorPresent: false }), 12)).toBe('no_doctor_now');
+  });
+  it('reports a day clinic that has closed for the night', () => {
+    expect(cannotTreatNow(fac('a', { doctor: 'day' }), state({ arv: 5 }), 2)).toBe('no_doctor_now');
+  });
+  it('names the fridge first when both have failed, as the ranking does', () => {
+    expect(cannotTreatNow(fac('a'), state({ arv: 5 }, { fridgeOk: false, doctorPresent: false }), 12)).toBe('fridge');
+  });
+});
 
 describe('needFor', () => {
   it('asks for one full antivenom course per snakebite patient', () => {
@@ -251,5 +269,23 @@ describe('vaccine-only alternative for a category 3 dog bite', () => {
     const r = rank([{ f: fac('near'), s: state({ arv: 10, rig: 0 }), min: 9 }, full], { ...dog, category: 2 });
     expect(r.options[0].facility.id).toBe('near');
     expect(r.vaccineOnly).toBeNull();
+  });
+});
+
+describe('stock not re-checked after a fridge failure', () => {
+  it('asks the family to call first and trusts the count less, but does not hide the place', () => {
+    const fresh = rank([{ f: fac('a'), s: state({ asv: 30 }), min: 20 }]).options[0];
+    const after = rank([{ f: fac('a'), s: state({ asv: 30 }, { recheck: true }), min: 20 }]).options[0];
+    expect(after.reasons).toContain('recheck');
+    expect(after.reasons).not.toContain('fresh');
+    expect(after.callFirst).toBe(true);
+    expect(after.confidence).toBeLessThan(fresh.confidence);
+  });
+  it('ranks a re-checked hospital nearby above one with an unchecked fridge failure', () => {
+    const r = rank([
+      { f: fac('unchecked'), s: state({ asv: 30 }, { recheck: true }), min: 20 },
+      { f: fac('checked'), s: state({ asv: 30 }), min: 24 },
+    ]);
+    expect(r.options[0].facility.id).toBe('checked');
   });
 });

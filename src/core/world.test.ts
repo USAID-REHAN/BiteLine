@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { STATE_VERSION } from './constants';
 import {
-  activeHolds, adjustStock, applyTransfers, confirmCounts, hydrate, lastUndoable, reportOut, resolveCase, seedWorld, setFridge, startJourney, undoLast,
+  ackCase, activeHolds, adjustStock, applyTransfers, cancelCase, confirmCounts, hydrate, lastUndoable, planningStates, receiveAllIncoming, receiveIncoming, reportOut,
+  resolveCase, seedWorld, setDoctor, setFridge, startJourney, undoLast,
 } from './world';
 
 const NOW = Date.UTC(2026, 10, 28, 9, 0, 0);
@@ -9,6 +10,9 @@ const MIN = 60_000;
 
 const totalOf = (w: ReturnType<typeof seedWorld>, med: 'asv' | 'arv' | 'rig') =>
   Object.values(w.states).reduce((sum, s) => sum + s.stock[med], 0);
+/** On the shelf plus on the road: vials are never created or lost by a move. */
+const allOf = (w: ReturnType<typeof seedWorld>, med: 'asv' | 'arv' | 'rig') =>
+  totalOf(w, med) + Object.values(w.states).reduce((sum, s) => sum + s.incoming.filter((d) => d.med === med).reduce((a, d) => a + d.vials, 0), 0);
 
 describe('seedWorld', () => {
   it('starts with 498 antivenom vials, the figure in the pitch', () => {
@@ -39,6 +43,109 @@ describe('adjustStock', () => {
     expect(w.states.thq_taxila.stock.asv).toBe(5);
     expect(activeHolds(w, NOW + MIN)).toHaveLength(0);
     expect(w.cases.find((c) => c.id === started.case.id)?.flag).toBe('hold_released');
+  });
+});
+
+describe('fridge or doctor lost while a family is on the way', () => {
+  const begin = () => startJourney(seedWorld(NOW), { facilityId: 'dhq_rwp', bite: 'dog', patients: 1, category: 3, etaMin: 6 }, NOW);
+
+  it('releases the hold and flags the case when the fridge fails', () => {
+    const { world, case: c } = begin();
+    const w = setFridge(world, 'dhq_rwp', false, NOW + MIN);
+    expect(activeHolds(w, NOW + MIN)).toHaveLength(0);
+    expect(w.cases.find((x) => x.id === c.id)?.flag).toBe('cannot_treat');
+  });
+  it('releases the hold and flags the case when the doctor leaves', () => {
+    const { world, case: c } = begin();
+    const w = setDoctor(world, 'dhq_rwp', false, NOW + MIN);
+    expect(activeHolds(w, NOW + MIN)).toHaveLength(0);
+    expect(w.cases.find((x) => x.id === c.id)?.flag).toBe('cannot_treat');
+  });
+  it('leaves families going elsewhere alone', () => {
+    const { world, case: c } = begin();
+    const w = setFridge(world, 'hfh', false, NOW + MIN);
+    expect(activeHolds(w, NOW + MIN)).toHaveLength(2);
+    expect(w.cases.find((x) => x.id === c.id)?.flag).toBeUndefined();
+  });
+  it('changes nothing for the family when the fridge is reported working', () => {
+    const { world, case: c } = begin();
+    const w = setFridge(world, 'dhq_rwp', true, NOW + MIN);
+    expect(activeHolds(w, NOW + MIN)).toHaveLength(2);
+    expect(w.cases.find((x) => x.id === c.id)?.flag).toBeUndefined();
+  });
+  it('also flags a family the hospital had already told it was ready for', () => {
+    const { world, case: c } = begin();
+    const w = setFridge(ackCase(world, c.id), 'dhq_rwp', false, NOW + MIN);
+    expect(w.cases.find((x) => x.id === c.id)?.flag).toBe('cannot_treat');
+  });
+  it('no longer lets staff say "we are ready" to a flagged family', () => {
+    const { world, case: c } = begin();
+    const w = ackCase(setFridge(world, 'dhq_rwp', false, NOW + MIN), c.id);
+    expect(w.cases.find((x) => x.id === c.id)?.status).toBe('enroute');
+  });
+});
+
+describe('fridge and doctor switches are not stock counts', () => {
+  it('never make the counts look freshly confirmed', () => {
+    const w0 = seedWorld(NOW);
+    const before = w0.states.dhq_rwp.updatedAt;
+    const w = setDoctor(setDoctor(setFridge(setFridge(w0, 'dhq_rwp', false, NOW), 'dhq_rwp', true, NOW + MIN), 'dhq_rwp', false, NOW + MIN), 'dhq_rwp', true, NOW + MIN);
+    expect(w.states.dhq_rwp.updatedAt).toBe(before);
+  });
+  it('leave the stock to be re-checked after the fridge comes back, until staff confirm the counts', () => {
+    const off = setFridge(seedWorld(NOW), 'dhq_rwp', false, NOW);
+    expect(off.states.dhq_rwp.recheck).toBe(false);
+    const on = setFridge(off, 'dhq_rwp', true, NOW + MIN);
+    expect(on.states.dhq_rwp.recheck).toBe(true);
+    expect(confirmCounts(on, 'dhq_rwp', NOW + 2 * MIN).states.dhq_rwp.recheck).toBe(false);
+  });
+  it('ask for no re-check when a working fridge is reported working', () => {
+    expect(setFridge(seedWorld(NOW), 'dhq_rwp', true, NOW).states.dhq_rwp.recheck).toBe(false);
+  });
+});
+
+describe('cancelCase', () => {
+  const begin = () => startJourney(seedWorld(NOW), { facilityId: 'dhq_rwp', bite: 'dog', patients: 1, category: 3, etaMin: 6 }, NOW);
+
+  it('takes the family off the hospital list and releases what was held', () => {
+    const { world, case: c } = begin();
+    const w = cancelCase(world, c.id, NOW + MIN);
+    expect(w.cases.find((x) => x.id === c.id)?.status).toBe('cancelled');
+    expect(activeHolds(w, NOW + MIN)).toHaveLength(0);
+    expect(w.log[0]).toMatchObject({ facilityId: 'dhq_rwp', kind: 'cancelled' });
+  });
+  it('leaves a family booked at only one place when they switch hospital', () => {
+    const first = begin();
+    const switched = startJourney(cancelCase(first.world, first.case.id, NOW + MIN), { facilityId: 'bbh', bite: 'dog', patients: 1, category: 3, etaMin: 12 }, NOW + MIN);
+    const open = switched.world.cases.filter((c) => c.status === 'enroute' || c.status === 'ack');
+    expect(open.map((c) => c.facilityId)).toEqual(['bbh']);
+    expect(new Set(activeHolds(switched.world, NOW + MIN).map((h) => h.facilityId))).toEqual(new Set(['bbh']));
+  });
+  it('does nothing to a case already closed', () => {
+    const { world, case: c } = begin();
+    const treated = resolveCase(world, c.id, 'treated', NOW + MIN);
+    expect(cancelCase(treated, c.id, NOW + 2 * MIN)).toBe(treated);
+  });
+  it('cannot be treated or turned away once cancelled', () => {
+    const { world, case: c } = begin();
+    const cancelled = cancelCase(world, c.id, NOW + MIN);
+    expect(resolveCase(cancelled, c.id, 'turned_away', NOW + 2 * MIN)).toBe(cancelled);
+  });
+});
+
+describe('applyTransfers and families on the way', () => {
+  it('never sends away the medicine held for a family on the way', () => {
+    const started = startJourney(seedWorld(NOW), { facilityId: 'bbh', bite: 'snake', patients: 1, category: null, etaMin: 20 }, NOW);
+    const w = applyTransfers(started.world, [{ from: 'bbh', to: 'thq_kotli', vials: 120 }], NOW + MIN);
+    expect(w.states.bbh.stock.asv).toBe(10);
+    expect(activeHolds(w, NOW + MIN)).toHaveLength(1);
+    expect(w.cases.find((c) => c.id === started.case.id)?.flag).toBeUndefined();
+  });
+  it('keeps the hold when enough is left for the family', () => {
+    const started = startJourney(seedWorld(NOW), { facilityId: 'bbh', bite: 'snake', patients: 1, category: null, etaMin: 20 }, NOW);
+    const w = applyTransfers(started.world, [{ from: 'bbh', to: 'thq_kotli', vials: 110 }], NOW + MIN);
+    expect(activeHolds(w, NOW + MIN)).toHaveLength(1);
+    expect(w.cases.find((c) => c.id === started.case.id)?.flag).toBeUndefined();
   });
 });
 
@@ -89,16 +196,39 @@ describe('staff and patient signals', () => {
 describe('applyTransfers', () => {
   it('moves vials without creating or losing any', () => {
     const before = seedWorld(NOW);
-    const w = applyTransfers(before, [{ from: 'hfh', to: 'thq_kotli', vials: 10 }, { from: 'bbh', to: 'thq_jand', vials: 20 }], NOW + MIN);
-    expect(totalOf(w, 'asv')).toBe(498);
-    expect(w.states.thq_kotli.stock.asv).toBe(before.states.thq_kotli.stock.asv + 10);
+    const w = applyTransfers(before, [{ from: 'hfh', to: 'thq_kotli', vials: 10, min: 114 }, { from: 'bbh', to: 'thq_jand', vials: 20 }], NOW + MIN);
+    expect(allOf(w, 'asv')).toBe(498);
     expect(w.states.hfh.stock.asv).toBe(before.states.hfh.stock.asv - 10);
-    expect(w.states.thq_jand.updatedAt).toBe(NOW + MIN);
+  });
+  it('puts the vials on the road, not on the receiving shelf, until staff there confirm them', () => {
+    const before = seedWorld(NOW);
+    const w = applyTransfers(before, [{ from: 'hfh', to: 'thq_kotli', vials: 10, min: 114 }], NOW + MIN);
+    expect(w.states.thq_kotli.stock.asv).toBe(before.states.thq_kotli.stock.asv);
+    expect(w.states.thq_kotli.updatedAt).toBe(before.states.thq_kotli.updatedAt);
+    expect(w.states.thq_kotli.incoming).toEqual([expect.objectContaining({ from: 'hfh', vials: 10, med: 'asv', arriveAt: NOW + MIN + 114 * MIN })]);
+
+    const got = receiveIncoming(w, 'thq_kotli', w.states.thq_kotli.incoming[0].id, NOW + 120 * MIN);
+    expect(got.states.thq_kotli.stock.asv).toBe(before.states.thq_kotli.stock.asv + 10);
+    expect(got.states.thq_kotli.incoming).toHaveLength(0);
+    expect(got.states.thq_kotli.updatedAt).toBe(NOW + 120 * MIN);
+    expect(totalOf(got, 'asv')).toBe(498);
+  });
+  it('counts vials on the road where they are going, for planning only', () => {
+    const w = applyTransfers(seedWorld(NOW), [{ from: 'hfh', to: 'thq_kotli', vials: 20, min: 114 }], NOW);
+    expect(planningStates(w.states).thq_kotli.stock.asv).toBe(20);
+    expect(w.states.thq_kotli.stock.asv).toBe(0);
+  });
+  it('can skip ahead to after every delivery, for the demo', () => {
+    const w = applyTransfers(seedWorld(NOW), [{ from: 'hfh', to: 'thq_kotli', vials: 10 }, { from: 'bbh', to: 'thq_jand', vials: 20 }], NOW);
+    const done = receiveAllIncoming(w, NOW + MIN);
+    expect(done.states.thq_kotli.stock.asv).toBe(10);
+    expect(done.states.thq_jand.stock.asv).toBe(20);
+    expect(totalOf(done, 'asv')).toBe(498);
   });
   it('moves no more than the source holds', () => {
     const w = applyTransfers(seedWorld(NOW), [{ from: 'thq_taxila', to: 'thq_kotli', vials: 999 }], NOW);
     expect(w.states.thq_taxila.stock.asv).toBe(0);
-    expect(totalOf(w, 'asv')).toBe(498);
+    expect(allOf(w, 'asv')).toBe(498);
   });
 });
 

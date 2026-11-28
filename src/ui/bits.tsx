@@ -177,11 +177,14 @@ export function More({ label, children }: { label: string; children: ReactNode }
   );
 }
 
-/** A phone, for showing the helper view on wide screens. */
-export function PhoneFrame({ src, title, height = 760 }: { src: string; title: string; height?: number }) {
+/**
+ * A phone, for showing the helper view on wide screens. The frame may ask for the location,
+ * so "My current location" works inside it as it does on a real phone.
+ */
+export function PhoneFrame({ src, title, height = 760 }: { src: string; title: string; height?: number | string }) {
   return (
     <div className="relative mx-auto w-full max-w-[400px] rounded-[46px] bg-[#0b1410] p-[10px] shadow-[var(--shadow-lift)] ring-1 ring-white/10">
-      <iframe title={title} src={src} className="block w-full rounded-[36px] bg-white" style={{ height }} />
+      <iframe title={title} src={src} allow="geolocation" className="block w-full rounded-[36px] bg-white" style={{ height }} />
     </div>
   );
 }

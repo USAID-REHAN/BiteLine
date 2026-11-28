@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { simulateAntivenom, vialsPerPatient, type SimInput } from './simulate';
+import { sharedMedians, simulateAntivenom, simulateWithTimes, vialsPerPatient, type SimInput } from './simulate';
 
 const MIN: Record<string, Record<string, number>> = {
   village: { clinic: 8, hospital: 55 },
@@ -56,6 +56,31 @@ describe('simulateAntivenom', () => {
     const r = simulateAntivenom(input({ placement: {} }), 'informed');
     expect(r.untreated).toBeCloseTo(1, 6);
     expect(r.medianMin).toBeNull();
+  });
+});
+
+describe('simulateWithTimes', () => {
+  it('draws the same patients whatever the routing or the placement', () => {
+    const blind = simulateWithTimes(input(), 'door_to_door');
+    const informed = simulateWithTimes(input({ placement: { clinic: 2, hospital: 3 } }), 'informed');
+    expect(blind.times.length).toBe(informed.times.length);
+    expect(blind.times.length).toBeCloseTo(blind.outcome.patients * 400, 6);
+    expect(blind.outcome).toEqual(simulateAntivenom(input(), 'door_to_door'));
+  });
+});
+
+describe('sharedMedians', () => {
+  it('times each scenario only on the patients every scenario treated', () => {
+    const r = sharedMedians([
+      [10, null, 30, 40],
+      [5, 20, null, 50],
+    ]);
+    expect(r.medians).toEqual([40, 50]);
+    expect(r.share).toBe(0.5);
+  });
+  it('gives no median when no patient was treated everywhere', () => {
+    expect(sharedMedians([[null], [5]]).medians).toEqual([null, null]);
+    expect(sharedMedians([]).medians).toEqual([]);
   });
 });
 

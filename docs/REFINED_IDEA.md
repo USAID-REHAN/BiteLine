@@ -63,7 +63,7 @@ A hospital 10 minutes away with stock last confirmed three days ago can rank bel
 ### What the build taught us
 
 - With today's stock, the planning model puts 33 expected patients a year within an hour of antivenom; the plan raises that to 48, using the same vials.
-- In the random-arrival simulation, treated-within-the-hour goes from 11% (today) to 14% (routing alone) to 19% (routing and plan). The ceiling is about one in four, because that is all the antivenom there is. That ceiling is the argument for more supply.
+- In the random-arrival simulation, treated-within-the-hour goes from 11% (today) to 14% (routing alone) to 20% (routing and plan). The ceiling is about one in four, because that is all the antivenom there is. That ceiling is the argument for more supply.
 - A failed fridge at a tehsil's only hospital leaves the whole tehsil unable to store antivenom. The dashboard now says so.
 - Some areas are more than an hour from any hospital allowed to hold antivenom. Stock cannot fix that; a doctor on duty at night can. The dashboard lists them.
 - Rabies vial sharing is real at the level of one clinic (2.6 vials per patient at a quiet clinic, 0.8 at a busy one) but small across this region (about 5%), because most centres are already busy. We say that on screen rather than overclaim.

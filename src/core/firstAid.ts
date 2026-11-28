@@ -41,7 +41,7 @@ export const FIRST_AID: Record<Bite, { do: Step[]; dont: Step[]; source: string 
     ],
     dont: [
       { en: 'Do not put chilli, oil, lime or soil on the wound.', ur: 'زخم پر مرچ، تیل، چونا یا مٹی نہ لگائیں۔' },
-      { en: 'Do not wait at home to see whether the dog falls ill.', ur: 'گھر بیٹھ کر یہ انتظار نہ کریں کہ کتا بیمار ہوتا ہے یا نہیں۔' },
+      { en: 'Do not wait at home to see whether the animal falls ill.', ur: 'گھر بیٹھ کر یہ انتظار نہ کریں کہ جانور بیمار ہوتا ہے یا نہیں۔' },
       { en: 'Do not stop after the first visit. The course only protects when it is complete.', ur: 'پہلے دورے کے بعد علاج نہ چھوڑیں۔ کورس مکمل ہونے پر ہی حفاظت ہوتی ہے۔' },
     ],
     source: 'WHO, Rabies fact sheet (2026) and post-exposure prophylaxis recommendations',

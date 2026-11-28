@@ -2,11 +2,14 @@ import { useState } from 'react';
 import { PhoneFrame } from '../ui/bits';
 import { PageBand } from '../ui/chrome';
 
+/** Both screens fill the window under the app bar and title, so nothing that reacts is below the fold. */
+const FRAME_HEIGHT = 'max(460px, calc(100dvh - 190px))';
+
 const STEPS = [
-  ['On the phone', 'Tap the dog bite sign and continue to the results.'],
+  ['On the phone', 'Tap the dog or other animal bite sign, choose a place (or use your location), and continue to the results.'],
   ['On the phone', 'Tap "We are going here". The hospital sees the family coming.'],
-  ['Hospital console', 'Switch the medicine fridge off. The phone reroutes on its own.'],
-  ['District office', 'Open Smart plan and tap "Apply these moves".'],
+  ['Hospital console', 'Switch the medicine fridge off. The phone warns the family at once and offers the next place.'],
+  ['District office', 'Open Smart plan and tap "Apply these moves". The vials are on the road until each hospital confirms; tap "Skip to after delivery (demo)" to jump ahead.'],
   ['On the phone', 'Start again: snake bite, village near Kotli Sattian. Minutes, not hours.'],
 ];
 
@@ -17,9 +20,10 @@ export default function Demo() {
 
   return (
     <PageBand active="/demo" wide className="min-h-dvh pb-14">
-      <div className="pt-6 pb-8">
-        <h1 className="text-[34px] leading-tight font-extrabold tracking-tight sm:text-[42px]">One change, every screen</h1>
-        <p className="mt-2 max-w-2xl text-[17px] text-white/75">Each of these is the real app. A tap on one reaches the others within a second.</p>
+      {/* Kept short so both screens fit a 1366 x 768 laptop: judges watch one tap reach the other screen. */}
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 pt-1 pb-4">
+        <h1 className="text-[24px] leading-tight font-extrabold tracking-tight">One change, every screen</h1>
+        <p className="text-[15px] text-white/75">Each of these is the real app. A tap on one reaches the others within a second.</p>
       </div>
 
       <div className="grid gap-8 xl:grid-cols-[400px_minmax(0,1fr)]">
@@ -27,7 +31,7 @@ export default function Demo() {
           <p className="mb-3 flex items-center gap-2 text-[14px] font-bold text-white/70">
             <span className="live-dot h-2 w-2 rounded-full bg-amber" /> Helper's phone
           </p>
-          <PhoneFrame src={`${base}#/help`} title="Helper view" height={770} />
+          <PhoneFrame src={`${base}#/help`} title="Helper view" height={FRAME_HEIGHT} />
         </div>
 
         <div className="min-w-0">
@@ -52,8 +56,8 @@ export default function Demo() {
           </div>
           {/* Both frames stay mounted so neither loses its place when you switch. */}
           <div className="overflow-hidden rounded-3xl shadow-[var(--shadow-lift)] ring-1 ring-white/15">
-            <iframe title="Hospital console" src={`${base}#/facility?id=dhq_rwp`} className={`block h-[790px] w-full bg-page ${right === 'facility' ? '' : 'hidden'}`} />
-            <iframe title="District office" src={`${base}#/officer`} className={`block h-[790px] w-full bg-page ${right === 'officer' ? '' : 'hidden'}`} />
+            <iframe title="Hospital console" src={`${base}#/facility?id=dhq_rwp`} style={{ height: FRAME_HEIGHT }} className={`block w-full bg-page ${right === 'facility' ? '' : 'hidden'}`} />
+            <iframe title="District office" src={`${base}#/officer`} style={{ height: FRAME_HEIGHT }} className={`block w-full bg-page ${right === 'officer' ? '' : 'hidden'}`} />
           </div>
         </div>
       </div>

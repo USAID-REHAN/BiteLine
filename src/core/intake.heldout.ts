@@ -5,7 +5,8 @@
 export interface HeldOut {
   text: string;
   bite: 'snake' | 'dog' | null;
-  exposure?: 'broken' | 'scratch';
+  /** 'dog' is the rabies label: a dog or any other mammal. */
+  exposure?: 'broken' | 'scratch' | 'touch';
   patients?: number;
 }
 
@@ -49,6 +50,28 @@ export const HELD_OUT: HeldOut[] = [
   { text: 'kuttiya ne pair pe kaat liya khoon nahi nikla bas nishan hai', bite: 'dog', exposure: 'scratch' },
   { text: 'char bachon ko awara kutte ne kaat liya school ke bahar', bite: 'dog', patients: 4 },
   { text: 'mad dog bit me on the hand and it is bleeding a lot', bite: 'dog', exposure: 'broken' },
+  { text: 'kuttay ne sirf haath chaat liya hai, kaata nahi', bite: 'dog', exposure: 'touch' },
+  { text: 'the puppy only licked my hand, the skin is fine', bite: 'dog', exposure: 'touch' },
+  { text: 'کتے نے بچے کا ہاتھ چاٹا ہے بس', bite: 'dog', exposure: 'touch' },
+  { text: 'kutte ne zakhm ko chaat liya', bite: 'dog', exposure: 'broken' },
+  { text: 'teen bachon ko kuttay ne kaata, sab ko kharashein aayi hain', bite: 'dog', exposure: 'scratch', patients: 3 },
+  { text: 'stray dog bit 15 people in the market', bite: 'dog', patients: 15 },
+  { text: 'gaon mein pagal kutte ne 20 logon ko kaat liya', bite: 'dog', patients: 20 },
+  { text: 'mere bete ko dog ne bite kiya, bleeding ho rahi hai', bite: 'dog', exposure: 'broken' },
+  { text: 'میرے بیٹے کو dog نے کاٹا ہے، خون نکل رہا ہے', bite: 'dog', exposure: 'broken' },
+
+  // Other mammals: WHO treats these as rabies exposures, the same as a dog bite
+  { text: 'hamari paltu billi ne bachi ko kaat liya, khoon aa raha hai', bite: 'dog', exposure: 'broken' },
+  { text: 'A monkey bit my son on the arm near Murree', bite: 'dog' },
+  { text: 'بندر نے میرے بیٹے کو ہاتھ پر کاٹ لیا ہے', bite: 'dog' },
+  { text: 'raat ko geedar ne chacha ko kaata, zakhm gehra hai', bite: 'dog', exposure: 'broken' },
+  { text: 'a jackal attacked two men near the river', bite: 'dog', patients: 2 },
+  { text: 'chamgadar ne ungli par kaat liya hai', bite: 'dog' },
+  { text: 'a bat bit my brother while he was sleeping', bite: 'dog' },
+  { text: 'ایک لومڑی نے کسان کو کاٹ لیا', bite: 'dog' },
+  { text: 'nevle ne bache ke pair par kaata hai', bite: 'dog' },
+  { text: 'the cat scratched my daughter, no blood', bite: 'dog', exposure: 'scratch' },
+  { text: 'بلی نے پنجہ مارا، ہلکی سی خراش ہے', bite: 'dog', exposure: 'scratch' },
 
   // Neither: the app must not guess
   { text: 'mujhe bukhar hai aur sar dard ho raha hai', bite: null },
@@ -58,5 +81,8 @@ export const HELD_OUT: HeldOut[] = [
   { text: 'I fell off the roof and my arm hurts', bite: null },
   { text: 'bacha gir gaya hai sar par chot lagi', bite: null },
   { text: 'bee sting on my face', bite: null },
+  { text: 'bhirr ne gardan par kaata hai', bite: null },
+  { text: 'شہد کی مکھی نے ڈنک مارا ہے', bite: null },
+  { text: 'a scorpion stung my uncle in the field', bite: null },
   { text: 'hello', bite: null },
 ];

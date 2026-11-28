@@ -56,7 +56,22 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin === self.location.origin) {
+  if (url.origin === self.location.origin && req.mode === 'navigate') {
+    // The page itself: network first, so a redeploy reaches everyone on their next visit.
+    // The cached copy is only for when there is no network.
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put('./index.html', copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(req, MATCH).then((hit) => hit || caches.match('./index.html', MATCH))),
+    );
+  } else if (url.origin === self.location.origin) {
+    // Built files have content hashes in their names, so a cached copy is never out of date.
     event.respondWith(
       caches.match(req, MATCH).then(
         (hit) =>

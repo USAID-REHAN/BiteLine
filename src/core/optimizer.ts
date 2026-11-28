@@ -13,12 +13,21 @@ import type { Facility, FacilityState } from './types';
  *          sum of x <= floor(total vials / vials per course)
  *          x = 0 where there is no 24-hour doctor or no working fridge
  *          each tehsil with an eligible site gets at least one course (equity floor)
+ *          a referral hospital keeps its reserve: x >= minCourses (see REFERRAL_RESERVE_COURSES)
  *
  * A mixed-integer programme, solved exactly by HiGHS. A greedy planner backs it up
  * if the solver cannot load.
  */
 
 export type Exclusion = 'no_24h_doctor' | 'fridge' | 'private';
+
+/**
+ * Courses a referral hospital (teaching or district hospital) always keeps, whatever the plan:
+ * the most severe snakebites are sent there, often from other hospitals, and may need more than one
+ * course. Never more than the hospital holds today, so the reserve never pulls stock in.
+ * A planning assumption, to be set with the district pharmacist before any pilot.
+ */
+export const REFERRAL_RESERVE_COURSES = 3;
 
 export interface PlanZone {
   id: string;
@@ -31,6 +40,8 @@ export interface PlanSite {
   tehsil: string;
   eligible: boolean;
   excluded?: Exclusion;
+  /** Courses the site keeps whatever the plan (a referral hospital's reserve). */
+  minCourses?: number;
 }
 
 export interface PlanInput {
@@ -103,7 +114,9 @@ export function planSite(f: Facility, s: FacilityState): PlanSite {
   if (f.sector !== 'public') excluded = 'private';
   else if (f.doctor !== '24h') excluded = 'no_24h_doctor';
   else if (!s.fridgeOk) excluded = 'fridge';
-  return { id: f.id, tehsil: f.tehsil, eligible: !excluded, excluded };
+  const referral = f.kind === 'teaching' || f.kind === 'dhq';
+  const minCourses = !excluded && referral ? Math.min(REFERRAL_RESERVE_COURSES, Math.floor(s.stock.asv / ASV_VIALS_PER_COURSE)) : 0;
+  return { id: f.id, tehsil: f.tehsil, eligible: !excluded, excluded, ...(minCourses > 0 ? { minCourses } : {}) };
 }
 
 const totalCourses = (input: PlanInput) => Math.floor(input.totalVials / ASV_VIALS_PER_COURSE);
@@ -113,6 +126,19 @@ const floorApplies = (input: PlanInput) => {
   const n = floorTehsils(input).length;
   return input.equityFloor && n > 0 && totalCourses(input) >= n;
 };
+/**
+ * Each eligible site's reserve, when the reserves and the equity floor fit in the stock together.
+ * If they do not (a very short supply), no reserve is applied rather than an impossible plan.
+ */
+export function reserves(input: PlanInput): Record<string, number> {
+  const sites = eligibleSites(input).filter((s) => (s.minCourses ?? 0) > 0);
+  const kept = sites.reduce((sum, s) => sum + s.minCourses!, 0);
+  const covered = new Set(sites.map((s) => s.tehsil));
+  const floorNeeds = floorApplies(input) ? floorTehsils(input).filter((t) => !covered.has(t)).length : 0;
+  if (kept === 0 || kept + floorNeeds > totalCourses(input)) return {};
+  return Object.fromEntries(sites.map((s) => [s.id, s.minCourses!]));
+}
+
 const exclusions = (input: PlanInput) =>
   Object.fromEntries(input.sites.filter((s) => !s.eligible && s.excluded).map((s) => [s.id, s.excluded!]));
 
@@ -190,13 +216,15 @@ export function greedyPlan(input: PlanInput): PlanResult {
   const started = performance.now();
   const sites = eligibleSites(input);
   const pairs = reachablePairs(input);
-  const courses: Record<string, number> = Object.fromEntries(sites.map((s) => [s.id, 0]));
+  const kept = reserves(input);
+  const courses: Record<string, number> = Object.fromEntries(sites.map((s) => [s.id, kept[s.id] ?? 0]));
   const valueOf = (c: Record<string, number>) => evaluateWithPairs(input, c, pairs).value;
-  let remaining = totalCourses(input);
+  let remaining = totalCourses(input) - Object.values(kept).reduce((a, b) => a + b, 0);
   const floorApplied = floorApplies(input);
 
   if (floorApplied) {
     for (const tehsil of floorTehsils(input)) {
+      if (sites.some((s) => s.tehsil === tehsil && courses[s.id] > 0)) continue;
       let best = '';
       let bestValue = -1;
       for (const s of sites.filter((x) => x.tehsil === tehsil)) {
@@ -280,7 +308,8 @@ export function buildLP(input: PlanInput): { lp: string; siteVar: Record<string,
     });
   }
   out.push('Bounds');
-  for (const site of sites) out.push(` 0 <= ${siteVar[site.id]} <= ${total}`);
+  const kept = reserves(input);
+  for (const site of sites) out.push(` ${kept[site.id] ?? 0} <= ${siteVar[site.id]} <= ${total}`);
   out.push('General', ' ' + sites.map((s) => siteVar[s.id]).join(' '), 'End');
 
   return { lp: out.join('\n'), siteVar, pairs };

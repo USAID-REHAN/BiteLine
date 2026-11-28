@@ -1,6 +1,6 @@
 import loadHighs from 'highs';
 import { describe, expect, it } from 'vitest';
-import { buildLP, evaluatePlacement, greedyPlan, solvePlan, timeWeight, type PlanInput } from './optimizer';
+import { buildLP, evaluatePlacement, greedyPlan, reserves, solvePlan, timeWeight, type PlanInput } from './optimizer';
 
 const MINUTES: Record<string, Record<string, number>> = {
   z1: { s1: 10, s2: 70, s3: 150, s4: 200, s5: 12 },
@@ -32,6 +32,32 @@ const input = (over: Partial<PlanInput> = {}): PlanInput => ({
 
 const node = () => loadHighs();
 const total = (courses: Record<string, number>) => Object.values(courses).reduce((a, b) => a + b, 0);
+
+describe('referral reserve', () => {
+  // s3 serves only a tiny zone, so without a reserve it would get the floor's single course at most.
+  const withReserve = () =>
+    input({
+      totalVials: 100,
+      sites: [
+        { id: 's1', tehsil: 'T1', eligible: true },
+        { id: 's2', tehsil: 'T2', eligible: true },
+        { id: 's3', tehsil: 'T3', eligible: true, minCourses: 3 },
+        { id: 's4', tehsil: 'T4', eligible: false, excluded: 'no_24h_doctor' },
+        { id: 's5', tehsil: 'T1', eligible: false, excluded: 'fridge' },
+      ],
+    });
+
+  it('keeps at least the reserve at the referral site, exactly and in the backup planner', async () => {
+    expect((await solvePlan(withReserve(), node)).courses.s3).toBeGreaterThanOrEqual(3);
+    expect(greedyPlan(withReserve()).courses.s3).toBeGreaterThanOrEqual(3);
+    expect(buildLP(withReserve()).lp).toContain('3 <= x2');
+  });
+
+  it('drops the reserve rather than make an impossible plan when stock is very short', () => {
+    expect(reserves(withReserve())).toEqual({ s3: 3 });
+    expect(reserves({ ...withReserve(), totalVials: 40 })).toEqual({});
+  });
+});
 
 describe('timeWeight', () => {
   it('gives full credit up to an hour', () => {

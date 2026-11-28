@@ -66,7 +66,18 @@ const MAX_TRIES = 4;
  * Estimates, not proof: demand is modelled, and each site's yearly allotment is used first come, first served.
  */
 export function simulateAntivenom(input: SimInput, mode: 'informed' | 'door_to_door'): SimOutcome {
+  return simulateWithTimes(input, mode).outcome;
+}
+
+/**
+ * The same simulation, also returning each simulated patient's minutes to antivenom (null when
+ * untreated), in the order they were drawn. Patients are drawn before anyone is routed, so the same
+ * seed and zones give the same patients in every mode and placement: lists can be compared entry
+ * by entry.
+ */
+export function simulateWithTimes(input: SimInput, mode: 'informed' | 'door_to_door'): { outcome: SimOutcome; times: (number | null)[] } {
   const rng = mulberry32(input.seed);
+  const perPatient: (number | null)[] = [];
   const stockedSites = Object.keys(input.placement).filter((id) => input.placement[id] > 0);
   let patients = 0;
   let c60 = 0;
@@ -135,6 +146,7 @@ export function simulateAntivenom(input: SimInput, mode: 'informed' | 'door_to_d
         }
       }
 
+      perPatient.push(treatedAt);
       if (treatedAt === null) cNone++;
       else {
         times.push(treatedAt);
@@ -148,14 +160,38 @@ export function simulateAntivenom(input: SimInput, mode: 'informed' | 'door_to_d
   times.sort((a, b) => a - b);
   const share = (n: number) => (patients ? n / patients : 0);
   return {
-    patients: patients / input.runs,
-    within60: share(c60),
-    within120: share(c120),
-    later: share(cLater),
-    untreated: patients ? share(cNone) : 1,
-    medianMin: times.length ? times[Math.floor(times.length / 2)] : null,
-    wastedTrips: share(wasted),
+    outcome: {
+      patients: patients / input.runs,
+      within60: share(c60),
+      within120: share(c120),
+      later: share(cLater),
+      untreated: patients ? share(cNone) : 1,
+      medianMin: times.length ? times[Math.floor(times.length / 2)] : null,
+      wastedTrips: share(wasted),
+    },
+    times: perPatient,
   };
+}
+
+/**
+ * Median minutes to antivenom in each scenario, counting only the patients every scenario treated.
+ * The plain median is misleading across scenarios: one that also reaches patients who used to go
+ * untreated, often the furthest away, raises its median while making nobody wait longer.
+ */
+export function sharedMedians(scenarios: (number | null)[][]): { medians: (number | null)[]; share: number } {
+  if (scenarios.length === 0) return { medians: [], share: 0 };
+  const n = Math.min(...scenarios.map((s) => s.length));
+  const kept: number[][] = scenarios.map(() => []);
+  for (let i = 0; i < n; i++) {
+    if (scenarios.some((s) => s[i] == null)) continue;
+    scenarios.forEach((s, k) => kept[k].push(s[i]!));
+  }
+  const medians = kept.map((list) => {
+    if (!list.length) return null;
+    const sorted = [...list].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)];
+  });
+  return { medians, share: n ? kept[0].length / n : 0 };
 }
 
 /** Expected vials opened in a day at a centre that sees on average this many vaccine visits a day. */

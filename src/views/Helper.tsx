@@ -1,18 +1,19 @@
 import {
-  ArrowLeft, ArrowRight, CalendarPlus, Check, CircleCheck, Clock, Dog, Loader, MapPin, MessageCircle, MessageSquareText, Mic, Minus, Navigation, Phone,
+  ArrowLeft, ArrowRight, CalendarPlus, Check, CircleCheck, Clock, Dog, Loader, LocateFixed, MapPin, MessageCircle, MessageSquareText, Mic, Minus, Navigation, Phone,
   Plus, SendHorizontal, TriangleAlert, Users, Volume2, VolumeX, WifiOff, X,
 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { HELP_POINT_RADIUS_KM } from '../core/constants';
 import { FIRST_AID, NO_VACCINE_NEEDED } from '../core/firstAid';
 import { smoothedDailyUse, usageHistory } from '../core/forecast';
-import { facilityToFacilityMin, fetchRoadTimes, fetchRoute, haversineKm, regionContains, travelFromPoint } from '../core/geo';
+import { facilityToFacilityMin, fetchRoadTimes, fetchRoute, haversineKm, nearestZone, regionContains, travelFromPoint } from '../core/geo';
 import { understand } from '../core/intake';
 import { exposureCategory, nextVisit, pepSchedule, toICS, visitsAsText, type Exposure } from '../core/rabies';
-import { rankFacilities, type Blocked, type Option } from '../core/ranking';
+import { cannotTreatNow, rankFacilities, type Blocked, type Option } from '../core/ranking';
 import type { Bite, Facility, LatLng, Med } from '../core/types';
 import { DEMO_SPOTS, FACILITIES, FACILITY_BY_ID, HELP_POINTS, ZONES } from '../data/places';
 import { formatClock, useT, type Key } from '../i18n';
+import { useConsoleOnThisDevice } from '../presence';
 import { useHour, useNow, useOnline, useStore, type FollowUp } from '../store';
 import { useLink } from '../sync';
 import { BrandMark, SnakeGlyph } from '../ui/bits';
@@ -27,10 +28,113 @@ interface Origin extends LatLng {
   id: string;
   name: string;
   nameUr: string;
+  /** For a position from the phone: how far off it may be, in metres. */
+  accuracy?: number;
 }
 
 const GPS_ID = 'gps';
 const MAP_ID = 'map';
+/** Group size the + button stops at; beyond it the screen says to call 1122. */
+const MAX_GROUP = 12;
+/** A reading this good ends the search; a rough one (network or Wi-Fi based) is shown as rough. */
+const GOOD_FIX_M = 60;
+const ROUGH_FIX_M = 2000;
+/** A rough reading outside the region may be the internet provider's town: wait for a better one. */
+const OUTSIDE_TRUST_M = 5000;
+const LOCATE_FOR_MS = 30_000;
+const NEAR_TOWN_KM = 5;
+
+type LocateStatus = 'idle' | 'locating' | 'found' | 'denied' | 'failed' | 'outside';
+
+interface Locator {
+  status: LocateStatus;
+  locate: () => void;
+  /** Stop listening: the person chose their place themselves. */
+  cancel: () => void;
+}
+
+/**
+ * Finds the phone's position. A quick network-based reading comes first (seconds, works indoors),
+ * then GPS refines it for up to half a minute; each clearly better reading replaces the last.
+ * Asking only for a precise GPS fix with a short timeout fails indoors on many phones, which
+ * left people at a default place without them noticing.
+ */
+function useLocator(onFound: (o: Origin) => void): Locator {
+  const [status, setStatus] = useState<LocateStatus>('idle');
+  const found = useRef(onFound);
+  found.current = onFound;
+  const run = useRef<{ watch: number | null; timer: number | null; best: number; outside: boolean } | null>(null);
+
+  const stop = () => {
+    const r = run.current;
+    if (!r) return;
+    if (r.watch != null) navigator.geolocation.clearWatch(r.watch);
+    if (r.timer != null) window.clearTimeout(r.timer);
+    run.current = null;
+  };
+  useEffect(() => stop, []);
+
+  const locate = () => {
+    stop();
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return setStatus('failed');
+    const r: NonNullable<typeof run.current> = { watch: null, timer: null, best: Infinity, outside: false };
+    run.current = r;
+    setStatus('locating');
+
+    const accept = (pos: GeolocationPosition) => {
+      if (run.current !== r) return;
+      const p = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      const accuracy = Math.max(1, pos.coords.accuracy || 0);
+      if (accuracy > r.best * 0.7) return; // not clearly better than what is on screen
+      if (!regionContains(p)) {
+        r.outside = true;
+        if (accuracy <= OUTSIDE_TRUST_M) {
+          stop();
+          setStatus('outside');
+        }
+        return;
+      }
+      r.best = accuracy;
+      r.outside = false;
+      setStatus('found');
+      found.current({ id: GPS_ID, name: 'My current location', nameUr: 'میری موجودہ جگہ', ...p, accuracy });
+      if (accuracy <= GOOD_FIX_M) stop();
+    };
+    const fail = (err: GeolocationPositionError) => {
+      if (run.current !== r || r.best < Infinity) return; // a reading is already on screen: keep it
+      if (err.code === err.PERMISSION_DENIED) {
+        stop();
+        setStatus('denied');
+      }
+    };
+
+    navigator.geolocation.getCurrentPosition(accept, fail, { enableHighAccuracy: false, maximumAge: 120_000, timeout: 15_000 });
+    r.watch = navigator.geolocation.watchPosition(accept, fail, { enableHighAccuracy: true, maximumAge: 0, timeout: LOCATE_FOR_MS });
+    r.timer = window.setTimeout(() => {
+      if (run.current !== r) return;
+      const { best, outside } = r;
+      stop();
+      if (best === Infinity) setStatus(outside ? 'outside' : 'failed');
+    }, LOCATE_FOR_MS);
+  };
+
+  const cancel = () => {
+    stop();
+    setStatus('idle');
+  };
+
+  return { status, locate, cancel };
+}
+
+/** "40 m", "2.5 km". */
+function distanceText(m: number, lang: 'ur' | 'en'): string {
+  if (m < 1000) {
+    const v = Math.max(10, Math.round(m / 10) * 10);
+    return lang === 'ur' ? `${v} میٹر` : `${v} m`;
+  }
+  const km = m < 10_000 ? (m / 1000).toFixed(1) : String(Math.round(m / 1000));
+  return lang === 'ur' ? `${km} کلومیٹر` : `${km} km`;
+}
 const STEP_INDEX: Partial<Record<Step, number>> = { triage: 0, aid: 1, where: 2, journey: 3 };
 const STEP_NAME: Key[] = ['stepDetails', 'stepAid', 'stepWhere', 'stepWay'];
 const TOWNS = [...ZONES].sort((a, b) => a.name.localeCompare(b.name));
@@ -164,23 +268,67 @@ export default function Helper() {
   const setLang = useStore((s) => s.setLang);
   const followUp = useStore((s) => s.followUp);
   const setFollowUp = useStore((s) => s.setFollowUp);
+  const trip = useStore((s) => s.trip);
   const online = useOnline();
   const link = useLink();
 
-  const [step, setStep] = useState<Step>('home');
-  const [bite, setBite] = useState<Bite>('snake');
-  const [patients, setPatients] = useState(1);
-  const [exposure, setExposure] = useState<Exposure>('broken');
-  const [origin, setOrigin] = useState<Origin>(DEMO_SPOTS[0]);
-  const [caseId, setCaseId] = useState<string | null>(null);
-  const [chosen, setChosen] = useState<{ facility: Facility; travelMin: number; category: 2 | 3 | null } | null>(null);
+  // A trip in progress survives a reload or a closed app: "On the way" reopens where it was.
+  const [saved] = useState(() => {
+    const t0 = useStore.getState().trip;
+    const facility = t0 ? FACILITY_BY_ID[t0.facilityId] : undefined;
+    return t0 && facility ? { trip: t0, facility } : null;
+  });
+
+  const [step, setStep] = useState<Step>(saved ? 'journey' : 'home');
+  const [bite, setBite] = useState<Bite>(saved?.trip.bite ?? 'snake');
+  const [patients, setPatients] = useState(saved?.trip.patients ?? 1);
+  /** null until someone says: the safest case is assumed, and nothing claims it was answered. */
+  const [exposure, setExposure] = useState<Exposure | null>(null);
+  /** No default place: a family in a panic must never be routed from somewhere they are not. */
+  const [origin, setOriginState] = useState<Origin | null>(null);
+  const [caseId, setCaseId] = useState<string | null>(saved?.trip.caseId ?? null);
+  const [chosen, setChosen] = useState<{ facility: Facility; travelMin: number; category: 2 | 3 | null } | null>(
+    saved ? { facility: saved.facility, travelMin: saved.trip.travelMin, category: saved.trip.category } : null,
+  );
   /** Set when this trip is visit 2 or 3 of a rabies course already started. */
-  const [visitDay, setVisitDay] = useState<number | null>(null);
+  const [visitDay, setVisitDay] = useState<number | null>(saved?.trip.visitDay ?? null);
   const [notice, setNotice] = useState<'redirected' | null>(null);
-  /** True when the triage answers were filled in by the intake model and are waiting to be checked. */
-  const [aiFilled, setAiFilled] = useState(false);
+  /** What the intake model filled in, waiting to be checked. null when the person used the buttons. */
+  const [ai, setAi] = useState<{ count: boolean; exposure: boolean } | null>(null);
   /** Facilities that turned this family away on this trip: never offered to them again. */
   const [avoid, setAvoid] = useState<string[]>([]);
+
+  const locator = useLocator(setOriginState);
+  const setOrigin = (o: Origin) => {
+    locator.cancel();
+    setOriginState(o);
+  };
+  const autoLocate = () => {
+    if (!origin && locator.status === 'idle') locator.locate();
+  };
+
+  // Where permission was given before, look up the position straight away, before anyone asks.
+  useEffect(() => {
+    if (saved) return;
+    navigator.permissions
+      ?.query({ name: 'geolocation' as PermissionName })
+      .then((p) => {
+        if (p.state === 'granted') locator.locate();
+      })
+      .catch(() => {});
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The trip vanished under us (the demo was reset, or a live room replaced the data): start again.
+  const caseStatus = useStore((s) => (caseId ? s.world.cases.find((c) => c.id === caseId)?.status : undefined));
+  useEffect(() => {
+    if (step !== 'journey') return;
+    if (!trip || !caseStatus || caseStatus === 'cancelled') {
+      useStore.getState().endTrip();
+      setCaseId(null);
+      setChosen(null);
+      setStep('home');
+    }
+  }, [step, trip, caseStatus]);
 
   // Every step starts at the top of the screen.
   useEffect(() => {
@@ -194,37 +342,54 @@ export default function Helper() {
     return () => document.documentElement.classList.remove('in-phone');
   }, []);
 
-  const whoCategory = bite === 'dog' ? (visitDay != null ? 2 : exposureCategory(exposure)) : null;
+  // Not answered yet: plan for the most serious kind of contact.
+  const whoCategory = bite === 'dog' ? (visitDay != null ? 2 : exposureCategory(exposure ?? 'broken')) : null;
   /** What the routing needs to know: vaccine only (2), vaccine and antibody shot (3), or a snakebite (null). */
   const category: 2 | 3 | null = whoCategory === null ? null : whoCategory === 3 ? 3 : 2;
 
   const begin = (b: Bite) => {
     setBite(b);
     setPatients(1);
-    setExposure('broken');
+    setExposure(null);
     setVisitDay(null);
     setNotice(null);
-    setAiFilled(false);
+    setAi(null);
     setAvoid([]);
     setStep('triage');
+    autoLocate();
   };
 
   const restart = () => {
+    // Leaving a trip that is still open tells the hospital the family is not coming.
+    useStore.getState().cancelTrip();
     setCaseId(null);
     setChosen(null);
     setVisitDay(null);
     setNotice(null);
-    setAiFilled(false);
+    setAi(null);
     setAvoid([]);
     setStep('home');
   };
 
   const go = (facility: Facility, travelMin: number, cat: 2 | 3 | null) => {
-    const c = useStore.getState().startJourney({ facilityId: facility.id, bite, patients, category: cat, etaMin: Math.round(travelMin) });
+    // Any trip already started on this phone is cancelled first: a family is booked at one place only.
+    const c = useStore.getState().startTrip(
+      { facilityId: facility.id, bite, patients, category: cat, etaMin: Math.round(travelMin) },
+      { travelMin, visitDay },
+    );
     setCaseId(c.id);
     setChosen({ facility, travelMin, category: cat });
     setNotice(null);
     setStep('journey');
+  };
+
+  /** The family is not going where they chose: the hospital is told and the hold released. */
+  const leaveTrip = () => {
+    useStore.getState().cancelTrip();
+    setCaseId(null);
+    setChosen(null);
+    setStep('where');
+    autoLocate();
   };
 
   const back: Partial<Record<Step, Step>> = { triage: 'home', aid: 'triage', where: visitDay != null ? 'home' : 'aid' };
@@ -295,13 +460,18 @@ export default function Helper() {
           <Home
             onPick={begin}
             onUnderstood={(r) => {
+              // Only a clear statement fills in what the animal did. "Only licked" is left for the
+              // person to choose: on broken skin it is the most serious kind of contact.
+              const said = r.exposure === 'broken' || r.exposure === 'scratch' ? r.exposure : null;
               setBite(r.bite);
-              setPatients(r.patients);
-              setExposure(r.exposure ?? 'broken');
+              setPatients(Math.min(MAX_GROUP, Math.max(1, r.patients)));
+              setExposure(said);
               setVisitDay(null);
               setNotice(null);
-              setAiFilled(true);
+              setAi({ count: r.patients > 1, exposure: said != null });
+              setAvoid([]);
               setStep('triage');
+              autoLocate();
             }}
             followUp={followUp}
             onFollowUp={(day) => {
@@ -310,6 +480,7 @@ export default function Helper() {
               setVisitDay(day);
               setNotice(null);
               setStep('where');
+              autoLocate();
             }}
             onClearFollowUp={() => setFollowUp(null)}
           />
@@ -323,9 +494,10 @@ export default function Helper() {
             setExposure={setExposure}
             origin={origin}
             setOrigin={setOrigin}
-            aiFilled={aiFilled}
+            locator={locator}
+            ai={ai}
             onNext={() => {
-              setAiFilled(false);
+              setAi(null);
               setStep('aid');
             }}
           />
@@ -336,9 +508,12 @@ export default function Helper() {
           ) : (
             <FirstAid bite={bite} category={category} onNext={() => setStep('where')} />
           ))}
-        {step === 'where' && (
-          <Where bite={bite} patients={patients} category={category} origin={origin} setOrigin={setOrigin} notice={notice} avoid={avoid} onGo={go} />
-        )}
+        {step === 'where' &&
+          (origin ? (
+            <Where bite={bite} patients={patients} category={category} origin={origin} setOrigin={setOrigin} locator={locator} notice={notice} avoid={avoid} onGo={go} />
+          ) : (
+            <ChooseOrigin setOrigin={setOrigin} locator={locator} />
+          ))}
         {step === 'journey' && caseId && chosen && (
           <Journey
             caseId={caseId}
@@ -351,20 +526,19 @@ export default function Helper() {
                 if (visitDay != null && followUp) setFollowUp({ ...followUp, done: [...new Set([...followUp.done, visitDay])] });
                 else setFollowUp({ day0: new Date().toISOString(), done: [0] });
               }
+              useStore.getState().endTrip();
               setStep('done');
             }}
             onTurnedAway={() => {
+              useStore.getState().endTrip();
               setAvoid((list) => [...list, chosen.facility.id]);
               setCaseId(null);
               setChosen(null);
               setNotice('redirected');
               setStep('where');
+              autoLocate();
             }}
-            onReroute={() => {
-              setCaseId(null);
-              setChosen(null);
-              setStep('where');
-            }}
+            onReroute={leaveTrip}
           />
         )}
         {step === 'done' && <Done bite={bite} onRestart={restart} />}
@@ -396,7 +570,7 @@ function BiteTile({ bite, onPick, icon }: { bite: Bite; onPick: (b: Bite) => voi
  * on-device model fills in the form. It never advises and never routes: the next screen shows what
  * it understood, and the person confirms or corrects it.
  */
-function Intake({ onUnderstood }: { onUnderstood: (r: { bite: Bite; patients: number; exposure: 'broken' | 'scratch' | null }) => void }) {
+function Intake({ onUnderstood }: { onUnderstood: (r: { bite: Bite; patients: number; exposure: Exposure | null }) => void }) {
   const { t, lang } = useT();
   const [text, setText] = useState('');
   const [failed, setFailed] = useState(false);
@@ -466,7 +640,7 @@ function Home({
   onPick, onUnderstood, followUp, onFollowUp, onClearFollowUp,
 }: {
   onPick: (b: Bite) => void;
-  onUnderstood: (r: { bite: Bite; patients: number; exposure: 'broken' | 'scratch' | null }) => void;
+  onUnderstood: (r: { bite: Bite; patients: number; exposure: Exposure | null }) => void;
   followUp: FollowUp | null;
   onFollowUp: (day: number) => void;
   onClearFollowUp: () => void;
@@ -554,7 +728,7 @@ function Question({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** WHO's three kinds of contact, as three plain choices. */
-function ExposureChoice({ value, onChange }: { value: Exposure; onChange: (v: Exposure) => void }) {
+function ExposureChoice({ value, onChange }: { value: Exposure | null; onChange: (v: Exposure) => void }) {
   const { t } = useT();
   const items: { id: Exposure; label: string; sub?: string }[] = [
     { id: 'broken', label: t('expBroken'), sub: t('expBrokenSub') },
@@ -586,84 +760,140 @@ function ExposureChoice({ value, onChange }: { value: Exposure; onChange: (v: Ex
   );
 }
 
-function OriginPicker({ origin, setOrigin, compact = false }: { origin: Origin; setOrigin: (o: Origin) => void; compact?: boolean }) {
+function OriginPicker({
+  origin, setOrigin, locator, compact = false,
+}: {
+  origin: Origin | null;
+  setOrigin: (o: Origin) => void;
+  locator: Locator;
+  compact?: boolean;
+}) {
   const { t, lang } = useT();
-  const [error, setError] = useState<'gps' | 'outside' | null>(null);
+  const locating = locator.status === 'locating';
+  const gps = origin?.id === GPS_ID ? origin : null;
+  // Name a town only when one is close by; otherwise "near" it would mislead.
+  const closest = gps ? nearestZone(gps) : null;
+  const near = closest && closest.km <= NEAR_TOWN_KM ? closest.zone.name : null;
 
-  const locate = () => {
-    if (!navigator.geolocation) return setError('gps');
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const p = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        setError(regionContains(p) ? null : 'outside');
-        setOrigin({ id: GPS_ID, name: 'My current location', nameUr: 'میری موجودہ جگہ', ...p });
-      },
-      () => setError('gps'),
-      { enableHighAccuracy: true, timeout: 8000 },
-    );
-  };
+  const locateButton = (
+    <button
+      type="button"
+      onClick={locator.locate}
+      disabled={locating}
+      aria-label={t('locateMe')}
+      className={`btn shrink-0 bg-cold text-white hover:brightness-95 disabled:opacity-80 ${compact ? '!min-h-13 !px-3.5' : 'w-full'}`}
+    >
+      {locating ? <Loader size={19} className="shrink-0 animate-spin" /> : <LocateFixed size={19} className="shrink-0" />}
+      {!compact && <span className="ur-tight">{locating ? t('locating') : t('locateMe')}</span>}
+    </button>
+  );
 
   return (
     <div>
       <label htmlFor="origin" className={`block font-bold ${compact ? 'text-[14px] text-ink-3' : 'text-[18px] text-ink'}`}>
         {t('whereAreYou')}
       </label>
-      <div className="relative mt-2">
-        <MapPin size={18} className="pointer-events-none absolute start-3.5 top-1/2 -translate-y-1/2 text-cold" />
-        <select
-          id="origin"
-          value={origin.id}
-          onChange={(e) => {
-            const id = e.target.value;
-            if (id === GPS_ID) return locate();
-            const place = DEMO_SPOTS.find((s) => s.id === id) ?? TOWNS.find((z) => z.id === id);
-            if (!place) return;
-            setError(null);
-            setOrigin({ id: place.id, name: place.name, nameUr: 'nameUr' in place ? place.nameUr : place.name, lat: place.lat, lng: place.lng });
-          }}
-          className="field !h-13 !ps-11"
-        >
-          <option value={GPS_ID}>{t('useGps')}</option>
-          {origin.id === MAP_ID && <option value={MAP_ID}>{t('onMap')}</option>}
-          <optgroup label={t('examplePlaces')}>
-            {DEMO_SPOTS.map((s) => (
-              <option key={s.id} value={s.id}>
-                {lang === 'ur' ? s.nameUr : s.name}
+      {!compact && <div className="mt-2">{locateButton}</div>}
+      <div className="mt-2 flex gap-2">
+        <div className="relative min-w-0 flex-1">
+          <MapPin size={18} className="pointer-events-none absolute start-3.5 top-1/2 -translate-y-1/2 text-cold" />
+          <select
+            id="origin"
+            value={origin?.id ?? ''}
+            onChange={(e) => {
+              const id = e.target.value;
+              const place = DEMO_SPOTS.find((x) => x.id === id) ?? TOWNS.find((z) => z.id === id);
+              if (!place) return;
+              setOrigin({ id: place.id, name: place.name, nameUr: 'nameUr' in place ? place.nameUr : place.name, lat: place.lat, lng: place.lng });
+            }}
+            className={`field !h-13 !ps-11 ${origin ? '' : 'text-ink-3'}`}
+          >
+            {!origin && (
+              <option value="" disabled>
+                {t('chooseWhere')}
               </option>
-            ))}
-          </optgroup>
-          <optgroup label={t('towns')}>
-            {TOWNS.map((z) => (
-              <option key={z.id} value={z.id}>
-                {z.name}
+            )}
+            {gps && (
+              <option value={GPS_ID}>
+                {t('useGps')}
+                {near ? ` (${near})` : ''}
               </option>
-            ))}
-          </optgroup>
-        </select>
+            )}
+            {origin?.id === MAP_ID && <option value={MAP_ID}>{t('onMap')}</option>}
+            <optgroup label={t('towns')}>
+              {TOWNS.map((z) => (
+                <option key={z.id} value={z.id}>
+                  {z.name}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label={t('examplePlaces')}>
+              {DEMO_SPOTS.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {lang === 'ur' ? x.nameUr : x.name}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+        </div>
+        {compact && locateButton}
       </div>
-      {error && (
-        <p className="mt-2 flex items-start gap-2 rounded-xl bg-amber-soft px-3 py-2 text-[14.5px] font-semibold text-ink">
-          <TriangleAlert size={16} className="mt-1 shrink-0 text-amber-deep" />
-          {error === 'gps' ? t('gpsFailed') : t('outside')}
-        </p>
-      )}
+      <LocateMessage status={locator.status} gps={gps} near={near} />
     </div>
   );
+}
+
+/** Says what the phone found, how sure it is, and what to do when it found nothing. */
+function LocateMessage({ status, gps, near }: { status: LocateStatus; gps: Origin | null; near: string | null }) {
+  const { t, lang } = useT();
+  const box = 'mt-2 flex items-start gap-2 rounded-xl px-3 py-2 text-[14.5px] font-semibold';
+  if (gps) {
+    const rough = (gps.accuracy ?? 0) > ROUGH_FIX_M;
+    return (
+      <div role="status" className={`${box} ${rough ? 'bg-amber-soft text-ink' : 'bg-cold-soft text-ink'}`}>
+        {rough ? <TriangleAlert size={16} className="mt-1 shrink-0 text-amber-deep" /> : <LocateFixed size={16} className="mt-1 shrink-0 text-cold" />}
+        <span>
+          {near ? t('foundNear', { place: near, acc: distanceText(gps.accuracy ?? 0, lang) }) : t('foundAt', { acc: distanceText(gps.accuracy ?? 0, lang) })}
+          {rough && <span className="block">{t('roughFix')}</span>}
+          {status === 'locating' && <span className="block font-normal text-ink-2">{t('refining')}</span>}
+        </span>
+      </div>
+    );
+  }
+  if (status === 'locating') {
+    return (
+      <p role="status" className={`${box} bg-page text-ink-2`}>
+        <Loader size={16} className="mt-1 shrink-0 animate-spin" />
+        {t('locating')}
+      </p>
+    );
+  }
+  if (status === 'denied' || status === 'failed' || status === 'outside') {
+    return (
+      <p role="alert" className={`${box} bg-amber-soft text-ink`}>
+        <TriangleAlert size={16} className="mt-1 shrink-0 text-amber-deep" />
+        {status === 'denied' ? t('gpsDenied') : status === 'outside' ? t('outside') : t('gpsFailed')}
+      </p>
+    );
+  }
+  return null;
 }
 
 function Triage(props: {
   bite: Bite;
   patients: number;
   setPatients: (n: number) => void;
-  exposure: Exposure;
+  exposure: Exposure | null;
   setExposure: (v: Exposure) => void;
-  origin: Origin;
+  origin: Origin | null;
   setOrigin: (o: Origin) => void;
-  aiFilled: boolean;
+  locator: Locator;
+  ai: { count: boolean; exposure: boolean } | null;
   onNext: () => void;
 }) {
-  const { t } = useT();
-  const { bite, patients, setPatients } = props;
+  const { t, lang } = useT();
+  const { bite, patients, setPatients, ai } = props;
+  const filled = ai ? [t('aiWhatBite'), ...(ai.count ? [t('aiWhatCount')] : []), ...(ai.exposure ? [t('aiWhatExposure')] : [])] : [];
   const round = 'grid h-14 w-14 shrink-0 place-items-center rounded-full transition-colors';
   return (
     <div className="grid gap-6 pt-3">
@@ -674,12 +904,15 @@ function Triage(props: {
         {t(bite)}
       </h1>
 
-      {props.aiFilled && (
+      {ai && (
         <p role="status" className="-mt-2 flex items-start gap-2.5 rounded-xl bg-cold-soft px-3.5 py-2.5 text-[15px] font-semibold text-ink">
           <span className="mt-1">
             <AiTag />
           </span>
-          {t('aiFilled')}
+          <span>
+            {t('aiFilled', { what: filled.join(lang === 'ur' ? '، ' : ', ') })}
+            {bite === 'dog' && !ai.exposure && <span className="block">{t('aiAskExposure')}</span>}
+          </span>
         </p>
       )}
 
@@ -692,19 +925,26 @@ function Triage(props: {
             <Users size={24} className="text-ink-3" />
             {patients}
           </span>
-          <button type="button" onClick={() => setPatients(Math.min(12, patients + 1))} aria-label="+" className={`${round} bg-ink text-white`}>
+          <button type="button" onClick={() => setPatients(Math.min(MAX_GROUP, patients + 1))} disabled={patients >= MAX_GROUP} aria-label="+" className={`${round} bg-ink text-white disabled:bg-line`}>
             <Plus size={22} strokeWidth={3} />
           </button>
         </div>
+        {patients >= MAX_GROUP && (
+          <a href="tel:1122" role="alert" className="mt-2.5 flex items-center gap-2.5 rounded-xl bg-rescue-soft px-3.5 py-2.5 text-[15.5px] font-bold text-rescue-deep">
+            <Phone size={18} className="shrink-0" />
+            {t('bigGroup')}
+          </a>
+        )}
       </Question>
 
       {bite === 'dog' && (
         <Question label={t('exposureQ')}>
           <ExposureChoice value={props.exposure} onChange={props.setExposure} />
+          {props.exposure == null && <p className="mt-2 px-1 text-[14.5px] text-ink-2">{t('exposureUnsure')}</p>}
         </Question>
       )}
 
-      <OriginPicker origin={props.origin} setOrigin={props.setOrigin} />
+      <OriginPicker origin={props.origin} setOrigin={props.setOrigin} locator={props.locator} />
 
       <BottomBar primary={{ label: t('showAid'), onClick: props.onNext }} />
     </div>
@@ -844,14 +1084,28 @@ function PlaceRow({ name, sub, minutes, tone, onClick }: { name: string; sub: Re
   );
 }
 
+/** Where the person has not said where they are yet: ask, and show nothing that pretends to know. */
+function ChooseOrigin({ setOrigin, locator }: { setOrigin: (o: Origin) => void; locator: Locator }) {
+  const { t } = useT();
+  return (
+    <div className="grid gap-4 pt-3">
+      <h1 className="text-[28px] font-extrabold tracking-tight text-ink">{t('stepWhere')}</h1>
+      <p className="rounded-2xl bg-cold-soft px-4 py-3 text-[16px] font-semibold text-ink">{t('needPlace')}</p>
+      <OriginPicker origin={null} setOrigin={setOrigin} locator={locator} />
+      <BottomBar />
+    </div>
+  );
+}
+
 function Where({
-  bite, patients, category, origin, setOrigin, notice, avoid, onGo,
+  bite, patients, category, origin, setOrigin, locator, notice, avoid, onGo,
 }: {
   bite: Bite;
   patients: number;
   category: 2 | 3 | null;
   origin: Origin;
   setOrigin: (o: Origin) => void;
+  locator: Locator;
   notice: 'redirected' | null;
   avoid: string[];
   onGo: (facility: Facility, travelMin: number, category: 2 | 3 | null) => void;
@@ -934,7 +1188,7 @@ function Where({
 
   return (
     <div className="grid gap-4 pt-2">
-      <OriginPicker origin={origin} setOrigin={setOrigin} compact />
+      <OriginPicker origin={origin} setOrigin={setOrigin} locator={locator} compact />
 
       {notice === 'redirected' && <p className="rounded-2xl bg-sign-tint px-4 py-3 text-[15px] font-semibold text-sign-deep ring-1 ring-sign-soft ring-inset">{t('redirected')}</p>}
       {changed && (
@@ -951,7 +1205,7 @@ function Where({
 
           <ul className="grid gap-1.5 px-1">
             {best.reasons.map((r) => {
-              const warn = r === 'stale' || r === 'last_units' || r === 'one_report';
+              const warn = r === 'stale' || r === 'last_units' || r === 'one_report' || r === 'recheck';
               return (
                 <li key={r} className="flex items-start gap-2.5 text-[16px] text-ink">
                   {warn ? <TriangleAlert size={18} className="mt-1 shrink-0 text-amber-deep" /> : <Check size={18} strokeWidth={3} className="mt-1 shrink-0 text-sign" />}
@@ -1051,7 +1305,7 @@ function Where({
               <li key={o.facility.id}>
                 <PlaceRow
                   name={lang === 'ur' ? o.facility.nameUr : o.facility.name}
-                  sub={reason(o.reported ? 'one_report' : o.reasons.includes('patient_confirmed') ? 'patient_confirmed' : o.stale ? 'stale' : 'fresh', o.ageHours)}
+                  sub={reason(o.reported ? 'one_report' : o.recheck ? 'recheck' : o.reasons.includes('patient_confirmed') ? 'patient_confirmed' : o.stale ? 'stale' : 'fresh', o.ageHours)}
                   minutes={o.travelMin}
                   tone="ok"
                   onClick={() => onGo(o.facility, o.travelMin, category)}
@@ -1117,11 +1371,30 @@ function Journey({
   onTurnedAway: () => void;
   onReroute: () => void;
 }) {
-  const { t, med } = useT();
+  const { t, med, block } = useT();
+  const online = useOnline();
+  const link = useLink();
+  const consoleHere = useConsoleOnThisDevice();
+  // Give a console on this device a moment to answer before saying nobody heard.
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    const id = window.setTimeout(() => setSettled(true), 1500);
+    return () => window.clearTimeout(id);
+  }, []);
   const c = useStore((s) => s.world.cases.find((x) => x.id === caseId));
   const hold = useStore((s) => s.world.holds.find((h) => h.caseId === caseId));
+  const facilityState = useStore((s) => s.world.states[facility.id]);
   const resolveCase = useStore((s) => s.resolveCase);
   const now = useNow(20_000);
+  const hour = useHour();
+  // Checked live as well as from the case flag, so a day clinic closing on the way also warns.
+  const blockedNow = facilityState ? cannotTreatNow(facility, facilityState, hour) : null;
+  const warning = c?.flag === 'hold_released' ? 'holdLost' : c?.flag === 'cannot_treat' || blockedNow ? 'cannotTreatNow' : null;
+  // The hospital has heard only if the message really left this phone: through a live room, or to
+  // a console open on this same device. Anything else must say plainly that nobody was told.
+  const roomLive = !!link.room && link.status === 'live' && !link.unsent;
+  const told = online && (roomLive || consoleHere);
+  const reaching = online && !told && (!settled || (!!link.room && link.status === 'connecting'));
   const [arrived, setArrived] = useState(false);
   const askRef = useRef<HTMLDivElement>(null);
 
@@ -1144,22 +1417,38 @@ function Journey({
     <div className="grid gap-4 pt-2">
       <SignCard facility={facility} minutes={travelMin} label={t('goHere')} />
 
-      {c?.flag === 'hold_released' ? (
-        <div className="rounded-2xl bg-rescue-soft p-4">
+      {warning ? (
+        <div role="alert" className="rounded-2xl bg-rescue-soft p-4">
           <p className="flex items-start gap-2.5 text-[17px] font-bold text-rescue-deep">
             <TriangleAlert size={20} className="mt-1 shrink-0" />
-            {t('holdLost')}
+            {t(warning)}
           </p>
+          {warning === 'cannotTreatNow' && blockedNow && <p className="mt-1 ps-[30px] text-[15px] font-semibold text-rescue-deep">{block(blockedNow)}</p>}
           <button type="button" onClick={onReroute} className="btn btn-danger mt-3 w-full">
             <span className="ur-tight">{t('seeOptions')}</span>
           </button>
         </div>
-      ) : (
+      ) : told ? (
         <ul className="grid gap-3 rounded-2xl bg-sign-tint p-4 ring-1 ring-sign-soft ring-inset">
           <StatusLine state="done">{t('headsUp')}</StatusLine>
           {hold && (hold.expiresAt > now ? <StatusLine state="done">{t('held', { time: formatClock(hold.expiresAt) })}</StatusLine> : <StatusLine state="warn">{t('holdEnded')}</StatusLine>)}
           <StatusLine state={status === 'ack' ? 'done' : 'waiting'}>{status === 'ack' ? t('ready') : t('waitingConfirm')}</StatusLine>
         </ul>
+      ) : reaching ? (
+        <ul className="grid gap-3 rounded-2xl bg-page p-4 ring-1 ring-line ring-inset">
+          <StatusLine state="waiting">{t('reaching')}</StatusLine>
+        </ul>
+      ) : (
+        <div role="alert" className="rounded-2xl bg-rescue-soft p-4">
+          <p className="flex items-start gap-2.5 text-[17px] font-bold text-rescue-deep">
+            {online ? <TriangleAlert size={20} className="mt-1 shrink-0" /> : <WifiOff size={20} className="mt-1 shrink-0" />}
+            {online ? t('notToldUnlinked') : t('notToldOffline')}
+          </p>
+          <a href="tel:1122" className="btn btn-danger mt-3 w-full">
+            <Phone size={18} />
+            <span className="ur-tight">{t('call1122')}</span>
+          </a>
+        </div>
       )}
 
       <div className="grid gap-2.5">
@@ -1187,6 +1476,13 @@ function Journey({
       </div>
 
       <p className="px-1 text-[15px] text-ink-2">{t('keepAid')}</p>
+
+      {!arrived && (
+        <button type="button" onClick={onReroute} className="btn btn-quiet w-full">
+          <X size={18} className="shrink-0" />
+          <span className="ur-tight">{t('cancelTrip')}</span>
+        </button>
+      )}
 
       {arrived && (
         <div ref={askRef} className="enter rounded-2xl border-[1.5px] border-ink p-4">

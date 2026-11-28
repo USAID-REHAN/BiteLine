@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { Case, Lang, Med } from './core/types';
+import type { Bite, Case, Lang, Med } from './core/types';
 import * as W from './core/world';
 
 /** Dog-bite course in progress on this phone. */
@@ -12,12 +12,28 @@ export interface FollowUp {
   done: number[];
 }
 
+/**
+ * The trip this phone is on, kept across reloads: closing the app on the way must not lose the
+ * "On the way" screen, nor leave the hospital holding medicine for a family it can no longer reach.
+ */
+export interface Trip {
+  caseId: string;
+  facilityId: string;
+  travelMin: number;
+  bite: Bite;
+  patients: number;
+  category: 2 | 3 | null;
+  /** Set when this trip is visit 2 or 3 of a rabies course already started. */
+  visitDay: number | null;
+}
+
 interface AppState {
   world: W.World;
   lang: Lang;
   /** Demo control: pretend it is this hour (0 to 23) at the facilities. null = real time. */
   clockHour: number | null;
   followUp: FollowUp | null;
+  trip: Trip | null;
 
   setLang: (lang: Lang) => void;
   setClockHour: (hour: number | null) => void;
@@ -28,10 +44,17 @@ interface AppState {
   setDoctor: (facilityId: string, present: boolean) => void;
   confirmCounts: (facilityId: string) => void;
   undoLast: (facilityId: string) => void;
-  startJourney: (input: W.JourneyInput) => Case;
+  /** Starts a trip. Any trip this phone was already on is cancelled first, so a family is never booked twice. */
+  startTrip: (input: W.JourneyInput, extra: { travelMin: number; visitDay: number | null }) => Case;
+  /** The family is not going to the place they chose: the hospital is told and the hold released. */
+  cancelTrip: () => void;
+  /** The trip is over (treated, or turned away and recorded): forget it on this phone. */
+  endTrip: () => void;
   ackCase: (caseId: string) => void;
   resolveCase: (caseId: string, outcome: 'treated' | 'turned_away') => void;
-  applyTransfers: (moves: { from: string; to: string; vials: number }[]) => void;
+  applyTransfers: (moves: { from: string; to: string; vials: number; min?: number }[]) => void;
+  receiveIncoming: (facilityId: string, incomingId: string) => void;
+  receiveAllIncoming: () => void;
   reset: () => void;
 }
 
@@ -44,6 +67,7 @@ export const useStore = create<AppState>()(
       lang: 'ur',
       clockHour: null,
       followUp: null,
+      trip: null,
 
       setLang: (lang) => set({ lang }),
       setClockHour: (clockHour) => set({ clockHour }),
@@ -54,27 +78,43 @@ export const useStore = create<AppState>()(
       setDoctor: (id, present) => set({ world: W.setDoctor(get().world, id, present, Date.now()) }),
       confirmCounts: (id) => set({ world: W.confirmCounts(get().world, id, Date.now()) }),
       undoLast: (id) => set({ world: W.undoLast(get().world, id, Date.now()) }),
-      startJourney: (input) => {
-        const result = W.startJourney(get().world, input, Date.now());
-        set({ world: result.world });
+      startTrip: (input, extra) => {
+        const now = Date.now();
+        const { world, trip } = get();
+        const cleared = trip ? W.cancelCase(world, trip.caseId, now) : world;
+        const result = W.startJourney(cleared, input, now);
+        set({
+          world: result.world,
+          trip: { caseId: result.case.id, facilityId: input.facilityId, travelMin: extra.travelMin, bite: input.bite, patients: input.patients, category: input.category, visitDay: extra.visitDay },
+        });
         return result.case;
       },
+      cancelTrip: () => {
+        const { world, trip } = get();
+        if (!trip) return;
+        set({ world: W.cancelCase(world, trip.caseId, Date.now()), trip: null });
+      },
+      endTrip: () => set({ trip: null }),
       ackCase: (caseId) => set({ world: W.ackCase(get().world, caseId) }),
       resolveCase: (caseId, outcome) => set({ world: W.resolveCase(get().world, caseId, outcome, Date.now()) }),
       applyTransfers: (moves) => set({ world: W.applyTransfers(get().world, moves, Date.now()) }),
-      reset: () => set({ world: W.seedWorld(Date.now()), clockHour: null, followUp: null }),
+      receiveIncoming: (facilityId, incomingId) => set({ world: W.receiveIncoming(get().world, facilityId, incomingId, Date.now()) }),
+      receiveAllIncoming: () => set({ world: W.receiveAllIncoming(get().world, Date.now()) }),
+      reset: () => set({ world: W.seedWorld(Date.now()), clockHour: null, followUp: null, trip: null }),
     }),
     {
       name: STORAGE_KEY,
-      partialize: (s) => ({ world: s.world, lang: s.lang, clockHour: s.clockHour, followUp: s.followUp }),
+      partialize: (s) => ({ world: s.world, lang: s.lang, clockHour: s.clockHour, followUp: s.followUp, trip: s.trip }),
       // Saved state from an older build, or anything unreadable, is replaced by seed data.
       merge: (persisted, current) => {
         const p = (persisted ?? {}) as Partial<AppState>;
+        const trip = p.trip && typeof p.trip.caseId === 'string' && typeof p.trip.facilityId === 'string' ? p.trip : null;
         return {
           ...current,
           lang: p.lang === 'en' || p.lang === 'ur' ? p.lang : current.lang,
           clockHour: typeof p.clockHour === 'number' ? p.clockHour : null,
           followUp: p.followUp ?? null,
+          trip,
           world: W.hydrate(p.world, Date.now()),
         };
       },

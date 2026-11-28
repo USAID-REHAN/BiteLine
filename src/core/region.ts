@@ -3,8 +3,8 @@ import { ASV_VIALS_PER_COURSE, FAIR_SHARE_SLACK } from './constants';
 import { annualCourses, vaccineVisitsPerDay } from './demand';
 import { facilityToFacilityMin, zoneToFacilityMin } from './geo';
 import { evaluatePlacement, planSite, type Evaluation, type PlanInput } from './optimizer';
-import { simulateAntivenom, vaccineHubScenario, type HubRow, type SimInput, type SimOutcome } from './simulate';
-import { suggestTransfers, targetVials, type Transfer, type TransferSite } from './transfers';
+import { sharedMedians, simulateWithTimes, vaccineHubScenario, type HubRow, type SimInput, type SimOutcome } from './simulate';
+import { stockAfterMoves, suggestTransfers, targetVials, type Transfer, type TransferSite } from './transfers';
 import type { FacilityState } from './types';
 
 /** Glue between the pilot region's data and the generic planning, transfer and simulation modules. */
@@ -61,20 +61,43 @@ export function strandedVials(states: Record<string, FacilityState>, input: Plan
   return stranded;
 }
 
+const antivenomBySite = (states: Record<string, FacilityState>): Record<string, number> =>
+  Object.fromEntries(FACILITIES.map((f) => [f.id, states[f.id]?.stock.asv ?? 0]));
+
 export function transfersForPlan(states: Record<string, FacilityState>, input: PlanInput, courses: Record<string, number>): Transfer[] {
-  const current: Record<string, number> = Object.fromEntries(FACILITIES.map((f) => [f.id, states[f.id]?.stock.asv ?? 0]));
   const sites: TransferSite[] = input.sites.map((s) => ({
     id: s.id,
     eligible: s.eligible,
     why: s.excluded === 'no_24h_doctor' ? 'no_doctor' : s.excluded,
+    keep: (s.minCourses ?? 0) * ASV_VIALS_PER_COURSE,
   }));
-  return suggestTransfers(current, targetVials(courses, totalAntivenom(states)), sites, facilityToFacilityMin);
+  return suggestTransfers(antivenomBySite(states), targetVials(courses), sites, facilityToFacilityMin);
+}
+
+/** Antivenom vials at each site once the moves have arrived. */
+export function vialsAfterMoves(states: Record<string, FacilityState>, moves: Transfer[]): Record<string, number> {
+  return stockAfterMoves(antivenomBySite(states), moves);
+}
+
+/**
+ * Whole courses usable at each site once the moves have arrived. Moves go in whole courses, so a
+ * few stray vials can leave this a course short of the solver's plan; the screen shows this, not the
+ * solver's ideal, so the numbers on it are what the moves really achieve.
+ */
+export function coursesAfterMoves(states: Record<string, FacilityState>, input: PlanInput, moves: Transfer[]): Record<string, number> {
+  const after = vialsAfterMoves(states, moves);
+  return Object.fromEntries(input.sites.filter((s) => s.eligible).map((s) => [s.id, Math.floor((after[s.id] ?? 0) / ASV_VIALS_PER_COURSE)]));
 }
 
 export interface SimComparison {
   today: SimOutcome;
   routingOnly: SimOutcome;
   routingAndPlan: SimOutcome;
+  /**
+   * Median minutes to antivenom over the same patients: those treated in all three scenarios.
+   * The plain medians are not comparable, because BiteLine also treats patients who went untreated.
+   */
+  sameMedian: { today: number | null; routingOnly: number | null; routingAndPlan: number | null; share: number };
 }
 
 /** Today (no information) against BiteLine routing, and BiteLine routing plus the placement plan. */
@@ -93,10 +116,15 @@ export function compareStrategies(
     runs,
     seed,
   };
+  const today = simulateWithTimes({ ...base, placement: current }, 'door_to_door');
+  const routingOnly = simulateWithTimes({ ...base, placement: current }, 'informed');
+  const routingAndPlan = simulateWithTimes({ ...base, placement: planned }, 'informed');
+  const same = sharedMedians([today.times, routingOnly.times, routingAndPlan.times]);
   return {
-    today: simulateAntivenom({ ...base, placement: current }, 'door_to_door'),
-    routingOnly: simulateAntivenom({ ...base, placement: current }, 'informed'),
-    routingAndPlan: simulateAntivenom({ ...base, placement: planned }, 'informed'),
+    today: today.outcome,
+    routingOnly: routingOnly.outcome,
+    routingAndPlan: routingAndPlan.outcome,
+    sameMedian: { today: same.medians[0], routingOnly: same.medians[1], routingAndPlan: same.medians[2], share: same.share },
   };
 }
 

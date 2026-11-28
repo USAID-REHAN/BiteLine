@@ -1,5 +1,5 @@
 import {
-  ArrowRight, Check, CloudRain, Download, FlaskConical, Play, Scale, Snowflake, Stethoscope, TrendingDown, TriangleAlert, Truck, X,
+  ArrowRight, Check, CloudRain, Download, FlaskConical, Hospital, PackageCheck, Play, Scale, Snowflake, Stethoscope, TrendingDown, TriangleAlert, Truck, X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AVAILABILITY_MODEL, availabilityProbability, reliability } from '../core/availability';
@@ -9,17 +9,18 @@ import { forecastStockout, usageHistory, type StockoutForecast } from '../core/f
 import { zoneToFacilityMin } from '../core/geo';
 import { loadSolver, resetSolver } from '../core/highsBrowser';
 import { INTAKE_MODEL, understand } from '../core/intake';
-import { evaluatePlacement, solvePlan, type Exclusion, type PlanInput, type PlanResult } from '../core/optimizer';
+import { evaluatePlacement, REFERRAL_RESERVE_COURSES, solvePlan, type Exclusion, type PlanInput, type PlanResult } from '../core/optimizer';
 import { dataAgeHours } from '../core/ranking';
 import {
-  buildPlanInput, compareStrategies, currentCourses, evaluateCurrent, strandedVials, tehsilsWithoutStore, totalAntivenom, transfersForPlan,
-  vaccineHubRows, type SimComparison,
+  buildPlanInput, compareStrategies, coursesAfterMoves, currentCourses, evaluateCurrent, strandedVials, tehsilsWithoutStore, totalAntivenom, transfersForPlan,
+  vaccineHubRows, vialsAfterMoves, type SimComparison,
 } from '../core/region';
 import { vialsPerPatient, type SimOutcome } from '../core/simulate';
-import { buildAlerts, targetVials, type Alert, type Transfer } from '../core/transfers';
+import { buildAlerts, type Alert, type Transfer } from '../core/transfers';
 import type { Facility, FacilityState, Med } from '../core/types';
 import { FACILITIES, FACILITY_BY_ID, TEHSILS, TRAVEL_SOURCE, ZONES, ZONE_BY_ID } from '../data/places';
-import { formatAge } from '../i18n';
+import { planningStates } from '../core/world';
+import { formatAge, formatClock } from '../i18n';
 import { useNow, useStore } from '../store';
 import { More, Pill, Toggle } from '../ui/bits';
 import { GapBar, OutcomeBar, OutcomeLegend } from '../ui/charts';
@@ -52,8 +53,16 @@ function Section({ title, aside, children }: { title: string; aside?: ReactNode;
 const TH = 'py-2 text-[13px] font-bold text-ink-3';
 
 export default function Officer() {
-  const states = useStore((s) => s.world.states);
+  const shelf = useStore((s) => s.world.states);
+  // Vials on the road are planned where they are going, so the plan never sends them twice.
+  // Routing still uses only what is on each shelf.
+  const states = useMemo(() => planningStates(shelf), [shelf]);
   const applyTransfers = useStore((s) => s.applyTransfers);
+  const receiveAllIncoming = useStore((s) => s.receiveAllIncoming);
+  const onRoad = useMemo(
+    () => Object.entries(shelf).flatMap(([to, s]) => s.incoming.map((d) => ({ ...d, to }))).sort((a, b) => a.arriveAt - b.arriveAt),
+    [shelf],
+  );
   const now = useNow(30_000);
 
   const [tab, setTab] = useState<Tab>('today');
@@ -86,6 +95,8 @@ export default function Officer() {
   const stranded = strandedVials(states, input);
   const alerts = useMemo(() => buildAlerts(FACILITIES, states, now), [states, now]);
   const transfers = useMemo(() => (plan ? transfersForPlan(states, input, plan.courses) : []), [plan, states, input]);
+  /** What the moves really leave at each site: the numbers every screen quotes as "the smart plan". */
+  const plannedVials = useMemo(() => (plan ? vialsAfterMoves(states, transfers) : null), [plan, states, transfers]);
   const fresh = FACILITIES.filter((f) => dataAgeHours(states[f.id], now) <= 24).length;
   const noStore = tehsilsWithoutStore(input);
   const gapPct = Math.round((1 - Math.floor(haveVials / ASV_VIALS_PER_COURSE) / (needVials / ASV_VIALS_PER_COURSE)) * 100);
@@ -179,11 +190,12 @@ export default function Officer() {
           </div>
 
           <div key={tab} className="enter">
-            {tab === 'today' && <Today alerts={alerts} states={states} plan={plan} monsoon={monsoon} />}
+            {tab === 'today' && <Today alerts={alerts} states={states} plannedVials={plannedVials} monsoon={monsoon} />}
             {tab === 'plan' && (
               <Plan
                 input={input} plan={plan} freePlan={freePlan} states={states} transfers={transfers} noStore={noStore}
                 floor={floor} setFloor={setFloor} monsoon={monsoon} onApply={() => applyTransfers(transfers)}
+                onRoad={onRoad} onSkipDelivery={receiveAllIncoming}
               />
             )}
             {tab === 'stock' && <Stock states={states} now={now} input={input} />}
@@ -254,12 +266,19 @@ function alertText(a: Alert): { title: string; action: string } {
   }
 }
 
-function Today({ alerts, states, plan, monsoon }: { alerts: Alert[]; states: Record<string, FacilityState>; plan: PlanResult | null; monsoon: boolean }) {
+function Today({
+  alerts, states, plannedVials, monsoon,
+}: {
+  alerts: Alert[];
+  states: Record<string, FacilityState>;
+  plannedVials: Record<string, number> | null;
+  monsoon: boolean;
+}) {
   const rows = TEHSILS.map((tehsil) => {
     const need = ZONES.filter((z) => z.tehsil === tehsil).reduce((sum, z) => sum + annualCourses(z, monsoon), 0) * ASV_VIALS_PER_COURSE;
     const facs = FACILITIES.filter((f) => f.tehsil === tehsil);
     const have = facs.reduce((sum, f) => sum + states[f.id].stock.asv, 0);
-    const planned = plan ? facs.reduce((sum, f) => sum + (plan.courses[f.id] ?? 0), 0) * ASV_VIALS_PER_COURSE : null;
+    const planned = plannedVials ? facs.reduce((sum, f) => sum + (plannedVials[f.id] ?? 0), 0) : null;
     return { tehsil, need, have, planned };
   });
   const maxNeed = Math.max(...rows.map((r) => r.need));
@@ -354,8 +373,11 @@ function Today({ alerts, states, plan, monsoon }: { alerts: Alert[]; states: Rec
 /* ------------------------------------------------------------------ plan */
 
 function Plan({
-  input, plan, freePlan, states, transfers, noStore, floor, setFloor, monsoon, onApply,
+  input, plan, freePlan, states, transfers, noStore, floor, setFloor, monsoon, onApply, onRoad, onSkipDelivery,
 }: {
+  /** Deliveries sent but not yet confirmed by the receiving hospital. */
+  onRoad: { id: string; from: string; to: string; vials: number; arriveAt: number }[];
+  onSkipDelivery: () => void;
   input: PlanInput;
   plan: PlanResult | null;
   freePlan: PlanResult | null;
@@ -368,15 +390,18 @@ function Plan({
   onApply: () => void;
 }) {
   const today = useMemo(() => evaluateCurrent(states, input), [states, input]);
-  const planned = useMemo(() => (plan ? evaluatePlacement(input, plan.courses) : null), [plan, input]);
+  // Scored on what the moves really leave behind, not on the solver's ideal: moves go in whole
+  // courses, so stray vials can leave a site a course short of the solver's answer.
+  const after = useMemo(() => coursesAfterMoves(states, input, transfers), [states, input, transfers]);
+  const planned = useMemo(() => (plan ? evaluatePlacement(input, after) : null), [plan, input, after]);
   const [applied, setApplied] = useState(false);
 
   if (!plan || !planned) return <p className="px-6 py-10 text-center text-[16px] font-semibold text-ink-3">Solving the plan...</p>;
 
-  const target = targetVials(plan.courses, totalAntivenom(states));
+  const afterVials = vialsAfterMoves(states, transfers);
   const sites = input.sites
     .filter((s) => s.eligible)
-    .map((s) => ({ site: s, f: FACILITY_BY_ID[s.id], now: states[s.id].stock.asv, plan: target[s.id] ?? 0, served: plan.served[s.id] }))
+    .map((s) => ({ site: s, f: FACILITY_BY_ID[s.id], now: states[s.id].stock.asv, plan: afterVials[s.id] ?? 0, served: planned.served[s.id] }))
     .filter((r) => r.now > 0 || r.plan > 0)
     .sort((a, b) => b.plan - a.plan);
   const excludedWithStock = input.sites.filter((s) => !s.eligible && states[s.id].stock.asv > 0);
@@ -392,7 +417,8 @@ function Plan({
   const values = (e: typeof today) => ({ within60: e.within60, within120: e.within120, later: e.later, none: e.unreached });
   const floorOnly = freePlan && plan.floorApplied ? Object.keys(plan.courses).filter((id) => plan.courses[id] > 0 && (freePlan.courses[id] ?? 0) === 0) : [];
   const moved = transfers.reduce((sum, m) => sum + m.vials, 0);
-  const sitesUsed = Object.values(plan.courses).filter((c) => c > 0).length;
+  const sitesUsed = Object.values(after).filter((c) => c > 0).length;
+  const placedCourses = Object.values(after).reduce((a, b) => a + b, 0);
 
   return (
     <>
@@ -409,20 +435,49 @@ function Plan({
           <OutcomeBar title="Smart plan" note="patients a year within an hour of antivenom" headline={fmt1(planned.within60)} values={values(planned)} format={(v) => fmt1(v)} emphasis />
           <OutcomeLegend />
           <More label="How to read this">
-            Expected snakebite patients a year who need antivenom, by how soon they could reach it. Both rows use the same {input.totalVials} vials ({Math.floor(input.totalVials / ASV_VIALS_PER_COURSE)} full courses, placed across {sitesUsed} sites in the plan
-            {monsoon ? ', planned for the monsoon' : ''}) and the same rule that no area takes more than its fair share. The grey part is the supply gap: no placement can close it.
+            Expected snakebite patients a year who need antivenom, by how soon they could reach it. Both rows use the same {input.totalVials} vials and the same rule that no area takes more than its fair share. The plan row counts what
+            the moves below really leave: {placedCourses} whole courses across {sitesUsed} sites{monsoon ? ', planned for the monsoon' : ''}. Vials short of a whole course stay where they are. The grey part is the supply gap: no placement can close it.
           </More>
         </div>
       </Section>
 
       <Section title="Moves that get there" aside={transfers.length > 0 ? <span className="text-[14.5px] font-semibold text-ink-3">{transfers.length} moves, {moved} vials</span> : undefined}>
+        {onRoad.length > 0 && (
+          <div className="mb-4 rounded-xl bg-cold-soft px-4 py-3">
+            <p className="flex items-start gap-2.5 text-[15.5px] font-bold text-ink">
+              <Truck size={18} className="mt-0.5 shrink-0 text-cold" />
+              <span>
+                {onRoad.length} deliver{onRoad.length === 1 ? 'y' : 'ies'} on the road, {onRoad.reduce((sum, d) => sum + d.vials, 0)} vials. Each counts at the receiving hospital only once its staff confirm it arrived;
+                until then no family is sent there for it.
+              </span>
+            </p>
+            <ul className="mt-2 grid gap-1 ps-7 text-[14.5px] text-ink-2">
+              {onRoad.map((d) => (
+                <li key={d.id}>
+                  {d.vials} vials, {FACILITY_BY_ID[d.from]?.name ?? d.from} to {FACILITY_BY_ID[d.to]?.name ?? d.to}, arriving about {formatClock(d.arriveAt)}
+                </li>
+              ))}
+            </ul>
+            <button type="button" onClick={onSkipDelivery} className="btn btn-quiet mt-3 !min-h-10 !text-[15px]">
+              <PackageCheck size={17} /> Skip to after delivery (demo)
+            </button>
+          </div>
+        )}
         {transfers.length === 0 ? (
           <p className={`flex items-center gap-2.5 rounded-xl px-4 py-3 text-[15.5px] font-bold ${applied ? 'bg-sign-tint text-sign-deep' : 'bg-page text-ink-2'}`}>
             <Check size={18} strokeWidth={3} />
-            {applied ? 'Moves applied. Families are now routed on the new stock.' : 'Stock already matches the plan.'}
+            {applied
+              ? onRoad.length > 0
+                ? 'Moves sent. Families are routed on the new stock as each hospital confirms its delivery.'
+                : 'Moves delivered. Families are now routed on the new stock.'
+              : 'Stock already matches the plan.'}
           </p>
         ) : (
           <>
+            <p className="mb-3 flex items-start gap-2.5 rounded-xl bg-page px-4 py-3 text-[14.5px] text-ink-2">
+              <FlaskConical size={17} className="mt-0.5 shrink-0 text-ink-3" />
+              <span>This plan is advice, not an order. A pharmacist checks every move, and any stock from a failed fridge, before anything is sent. Stock levels are demo data.</span>
+            </p>
             <button
               type="button"
               onClick={() => {
@@ -514,7 +569,13 @@ function Plan({
       <Section title="Rules the plan never breaks">
         <ul className="grid gap-2.5 text-[15.5px] text-ink">
           <Rule icon={<Stethoscope size={16} />}>Antivenom only where a doctor is on duty day and night and the fridge works.</Rule>
-          <Rule icon={<Check size={16} strokeWidth={3} />}>Whole courses of {ASV_VIALS_PER_COURSE} vials only. Stray vials wait at the largest store.</Rule>
+          <Rule icon={<Check size={16} strokeWidth={3} />}>
+            Stock moves in whole courses of {ASV_VIALS_PER_COURSE} vials, at least one course a trip, and each site is restocked from one store where it can be. Only stock that cannot be used where it sits moves as a smaller lot.
+          </Rule>
+          <Rule icon={<Hospital size={16} />}>
+            Teaching and district hospitals keep at least {REFERRAL_RESERVE_COURSES} courses ({REFERRAL_RESERVE_COURSES * ASV_VIALS_PER_COURSE} vials) for the severe cases referred to them. This reserve is a planning
+            assumption to agree with the district pharmacist.
+          </Rule>
           <Rule icon={<Scale size={16} />}>No area is planned more than {FAIR_SHARE_SLACK} times its fair share of a short supply.</Rule>
         </ul>
         <div className="mt-4">
@@ -662,7 +723,9 @@ function Evidence({ states, monsoon }: { states: Record<string, FacilityState>; 
   const hub = useMemo(() => vaccineHubRows([22, 16, 10, 6]), []);
   const pct = (v: number) => `${Math.round(v * 100)}%`;
   const row = (o: SimOutcome) => ({ within60: o.within60, within120: o.within120, later: o.later, none: o.untreated });
-  const note = (o: SimOutcome) => `${o.wastedTrips.toFixed(1)} wasted trips per patient${o.medianMin != null ? `, ${Math.round(o.medianMin)} min median to antivenom` : ''}`;
+  // Medians over the same patients (treated in all three rows), so the rows compare like with like.
+  const note = (o: SimOutcome, sameMedian: number | null) =>
+    `${o.wastedTrips.toFixed(1)} wasted trips per patient${sameMedian != null ? `, ${Math.round(sameMedian)} min median to antivenom for the same patients` : ''}`;
 
   return (
     <>
@@ -679,10 +742,27 @@ function Evidence({ states, monsoon }: { states: Record<string, FacilityState>; 
 
         {sim ? (
           <div className={`mt-5 grid gap-5 transition-opacity ${running ? 'opacity-50' : ''}`}>
-            <OutcomeBar title="Today: no information" note={note(sim.today)} headline={pct(sim.today.within60)} values={row(sim.today)} format={pct} />
-            <OutcomeBar title="BiteLine routing, today's placement" note={note(sim.routingOnly)} headline={pct(sim.routingOnly.within60)} values={row(sim.routingOnly)} format={pct} />
-            <OutcomeBar title="BiteLine routing and smart placement" note={note(sim.routingAndPlan)} headline={pct(sim.routingAndPlan.within60)} values={row(sim.routingAndPlan)} format={pct} emphasis />
+            <OutcomeBar title="Today: no information" note={note(sim.today, sim.sameMedian.today)} headline={pct(sim.today.within60)} values={row(sim.today)} format={pct} />
+            <OutcomeBar title="BiteLine routing, today's placement" note={note(sim.routingOnly, sim.sameMedian.routingOnly)} headline={pct(sim.routingOnly.within60)} values={row(sim.routingOnly)} format={pct} />
+            <OutcomeBar
+              title="BiteLine routing and smart placement"
+              note={note(sim.routingAndPlan, sim.sameMedian.routingAndPlan)}
+              headline={pct(sim.routingAndPlan.within60)}
+              values={row(sim.routingAndPlan)}
+              format={pct}
+              emphasis
+            />
             <OutcomeLegend />
+            <p className="text-[14.5px] leading-relaxed text-ink-2">
+              Median times count only the patients all three rows treat ({pct(sim.sameMedian.share)} of them), so each row is timed on the same people.
+              {sim.today.medianMin != null && sim.routingOnly.medianMin != null && sim.routingOnly.medianMin > sim.today.medianMin && (
+                <>
+                  {' '}
+                  Counted over everyone each row treats, BiteLine routing looks slower ({Math.round(sim.today.medianMin)} to {Math.round(sim.routingOnly.medianMin)} min) only because it also reaches
+                  patients who went without before, and they mostly live further away.
+                </>
+              )}
+            </p>
             <p className="rounded-xl bg-sign-tint px-4 py-3 text-[15px] leading-relaxed font-semibold text-sign-deep ring-1 ring-sign-soft ring-inset">
               Treated within the hour rises from {pct(sim.today.within60)} to {pct(sim.routingAndPlan.within60)}. Today, {pct(Math.max(0, sim.today.untreated - sim.routingOnly.untreated))} of patients go without although a course existed for them; with BiteLine, none do.
             </p>
@@ -863,7 +943,7 @@ function AiPage({ states }: { states: Record<string, FacilityState> }) {
               <Pill tone="mute">
                 {read.patients} patient{read.patients === 1 ? '' : 's'}
               </Pill>
-              {read.bite === 'dog' && <Pill tone="mute">{read.exposure === 'broken' ? 'Skin broken' : read.exposure === 'scratch' ? 'Scratch, no bleeding' : 'Skin: not said'}</Pill>}
+              {read.bite === 'dog' && <Pill tone="mute">{read.exposure === 'broken' ? 'Skin broken' : read.exposure === 'scratch' ? 'Scratch, no bleeding' : read.exposure === 'touch' ? 'Skin: only licked or touched' : 'Skin: not said'}</Pill>}
               <span>{Math.round(read.confidence * 100)}% sure</span>
             </>
           ) : (

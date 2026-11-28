@@ -6,6 +6,8 @@ export interface TransferSite {
   id: string;
   eligible: boolean;
   why?: 'no_doctor' | 'fridge' | 'private';
+  /** Vials the site keeps whatever the plan, such as a referral hospital's reserve. */
+  keep?: number;
 }
 
 export interface Transfer {
@@ -17,25 +19,36 @@ export interface Transfer {
   reason: 'rebalance' | 'no_doctor' | 'fridge';
 }
 
-/** Courses become vials; vials that do not make up a whole course wait at the largest store. */
-export function targetVials(courses: Record<string, number>, totalVials: number): Record<string, number> {
+/**
+ * Courses become vials. Vials short of a whole course stay where they are: moving them would be
+ * a trip for less than one patient.
+ */
+export function targetVials(courses: Record<string, number>): Record<string, number> {
   const out: Record<string, number> = {};
-  let placed = 0;
-  let hub = '';
-  for (const [id, c] of Object.entries(courses)) {
-    if (c <= 0) continue;
-    out[id] = c * ASV_VIALS_PER_COURSE;
-    placed += out[id];
-    if (!hub || c > courses[hub]) hub = id;
-  }
-  if (hub && totalVials > placed) out[hub] += totalVials - placed;
+  for (const [id, c] of Object.entries(courses)) if (c > 0) out[id] = c * ASV_VIALS_PER_COURSE;
   return out;
 }
 
+/** Stock at each site once these moves have arrived. */
+export function stockAfterMoves(current: Record<string, number>, moves: { from: string; to: string; vials: number }[]): Record<string, number> {
+  const next = { ...current };
+  for (const m of moves) {
+    next[m.from] = (next[m.from] ?? 0) - m.vials;
+    next[m.to] = (next[m.to] ?? 0) + m.vials;
+  }
+  return next;
+}
+
 /**
- * Moves that take stock from where it is to where the plan wants it.
- * Stock that cannot be given safely where it sits (no 24-hour doctor, failed fridge) moves first,
- * to the nearest site that needs it. The rest is matched nearest-first.
+ * Moves that take stock from where it is to where the plan wants it, in a form a pharmacist can
+ * sign off: few trips, whole courses, and no referral hospital emptied.
+ *
+ * 1. Stock that cannot be given safely where it sits (no doctor at night, failed fridge) leaves
+ *    as whole lots, to the nearest site that needs it. Only these may be smaller than a course.
+ * 2. Everything else moves in whole courses of 10 vials, never less than one course a trip.
+ *    Each site that needs stock gets it from the nearest store that can cover its whole need,
+ *    and is split between stores only when none can.
+ * 3. No move takes a site below what the plan gives it, or below what it must keep (`keep`).
  */
 export function suggestTransfers(
   current: Record<string, number>,
@@ -43,46 +56,56 @@ export function suggestTransfers(
   sites: TransferSite[],
   between: (a: string, b: string) => number,
 ): Transfer[] {
+  const C = ASV_VIALS_PER_COURSE;
+  const vials: Record<string, number> = { ...current };
   const siteById: Record<string, TransferSite> = Object.fromEntries(sites.map((s) => [s.id, s]));
-  const ids = [...new Set([...Object.keys(current), ...Object.keys(target)])];
-  const surplus: Record<string, number> = {};
-  const deficit: Record<string, number> = {};
-  for (const id of ids) {
-    const diff = (current[id] ?? 0) - (target[id] ?? 0);
-    if (diff > 0) surplus[id] = diff;
-    else if (diff < 0) deficit[id] = -diff;
-  }
-
+  const eligible = sites.filter((s) => s.eligible).map((s) => s.id);
   const moves: Transfer[] = [];
-  const reasonFor = (from: string): Transfer['reason'] => {
-    const why = siteById[from]?.why;
-    return why === 'no_doctor' || why === 'fridge' ? why : 'rebalance';
-  };
-  const send = (from: string, to: string, vials: number) => {
-    surplus[from] -= vials;
-    deficit[to] -= vials;
-    const existing = moves.find((m) => m.from === from && m.to === to);
-    if (existing) existing.vials += vials;
-    else moves.push({ from, to, vials, min: Math.round(between(from, to)), reason: reasonFor(from) });
-  };
-  const open = (pool: Record<string, number>) => Object.keys(pool).filter((id) => pool[id] > 0);
 
-  // 1. Stock that must leave: push each lot to the nearest sites that need it.
-  const mustMove = open(surplus)
-    .filter((id) => siteById[id] && !siteById[id].eligible)
-    .sort((a, b) => (siteById[a].why === 'fridge' ? 0 : 1) - (siteById[b].why === 'fridge' ? 0 : 1));
-  for (const from of mustMove) {
-    for (const to of open(deficit).sort((a, b) => between(from, a) - between(from, b))) {
-      if (surplus[from] <= 0) break;
-      send(from, to, Math.min(surplus[from], deficit[to]));
+  const courses = (id: string) => Math.floor((vials[id] ?? 0) / C);
+  const deficit = (id: string) => Math.floor((target[id] ?? 0) / C) - courses(id);
+  const surplus = (id: string) => courses(id) - Math.max(Math.floor((target[id] ?? 0) / C), Math.ceil((siteById[id]?.keep ?? 0) / C));
+  /** Nearest first; ties by id, so the same stock always gives the same moves. */
+  const byDistance = (from: string) => (a: string, b: string) => between(from, a) - between(from, b) || a.localeCompare(b);
+
+  const send = (from: string, to: string, n: number) => {
+    if (n <= 0) return;
+    vials[from] -= n;
+    vials[to] = (vials[to] ?? 0) + n;
+    const existing = moves.find((m) => m.from === from && m.to === to);
+    if (existing) existing.vials += n;
+    else {
+      const why = siteById[from]?.why;
+      moves.push({ from, to, vials: n, min: Math.round(between(from, to)), reason: why === 'no_doctor' || why === 'fridge' ? why : 'rebalance' });
+    }
+  };
+
+  // 1. Stock that must leave. A failed fridge first: that medicine is at the most risk.
+  const mustMove = sites
+    .filter((s) => !s.eligible && (vials[s.id] ?? 0) > 0)
+    .sort((a, b) => (a.why === 'fridge' ? 0 : 1) - (b.why === 'fridge' ? 0 : 1) || a.id.localeCompare(b.id));
+  for (const s of mustMove) {
+    while (vials[s.id] > 0 && eligible.length > 0) {
+      const needing = eligible.filter((id) => deficit(id) > 0).sort(byDistance(s.id));
+      const to = needing[0] ?? [...eligible].sort(byDistance(s.id))[0];
+      let n = needing[0] ? Math.min(vials[s.id], deficit(to) * C) : vials[s.id];
+      // Never leave a stray lot behind for a second trip.
+      if (vials[s.id] - n < C) n = vials[s.id];
+      send(s.id, to, n);
     }
   }
 
-  // 2. Everything else: fill the largest gaps first, from the nearest surplus.
-  for (const to of open(deficit).sort((a, b) => deficit[b] - deficit[a])) {
-    for (const from of open(surplus).sort((a, b) => between(a, to) - between(b, to))) {
-      if (deficit[to] <= 0) break;
-      send(from, to, Math.min(surplus[from], deficit[to]));
+  // 2. Rebalance in whole courses. Sites with no course at all come first, so if stray vials leave
+  //    the region a course short of the plan, a site that already has some antivenom goes short,
+  //    never one that has none. Then the largest gaps first.
+  const empty = (id: string) => (courses(id) === 0 ? 0 : 1);
+  const gaps = eligible.filter((id) => deficit(id) > 0).sort((a, b) => empty(a) - empty(b) || deficit(b) - deficit(a) || a.localeCompare(b));
+  for (const to of gaps) {
+    while (deficit(to) > 0) {
+      const stores = eligible.filter((id) => id !== to && surplus(id) > 0).sort((a, b) => byDistance(to)(a, b));
+      if (stores.length === 0) break;
+      const from = stores.find((id) => surplus(id) >= deficit(to)) ?? stores[0];
+      send(from, to, Math.min(surplus(from), deficit(to)) * C);
     }
   }
 

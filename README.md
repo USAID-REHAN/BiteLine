@@ -25,7 +25,7 @@ One web app, three screens, sharing live state.
 
 | Screen | For | What it does |
 |---|---|---|
-| **Helper** (`#/help`) | The patient, family, a bystander, a Rescue 1122 dispatcher | Urdu-first. Tap, speak or type what happened; first aid; then the best facility with reasons, a road route, a 1122 button, WhatsApp and SMS share. "We are going here" warns the hospital and holds the medicine for 90 minutes. For dog bites it tracks the three-visit vaccine course. Works offline. |
+| **Helper** (`#/help`) | The patient, family, a bystander, a Rescue 1122 dispatcher | Urdu-first. Tap, speak or type what happened; first aid; then the best facility with reasons, a road route, a 1122 button, WhatsApp and SMS share. "We are going here" warns the hospital and holds the medicine for 90 minutes; with no internet, or no hospital console reachable, it says plainly that the hospital has not been told. The trip survives a reload and can be cancelled, which releases the hold. For dog bites it tracks the three-visit vaccine course. Works offline. |
 | **Facility** (`#/facility`) | Hospital and clinic staff | One-tap stock counts with undo, fridge and doctor switches, patients on the way, and an activity record. |
 | **District office** (`#/officer`) | Health officials | The supply gap, a live stock map, alerts, a forecast of which centres run out first, an exact placement plan with a reason for every site, stock moves that can be applied, and a simulation that can be re-run. |
 
@@ -66,7 +66,7 @@ Three small models, trained by scripts in this repository, run on the device. No
 
 | Model | What it does | How it was built | How it is kept in check |
 |---|---|---|---|
-| **Intake** ([`src/core/intake.ts`](src/core/intake.ts)) | Reads what someone says or types in Urdu script, Roman Urdu, English or Punjabi and fills in the first form: snake or dog, how many people, skin broken or not. | Logistic regression on hashed character n-grams, trained on 3,300 sentences generated from our own phrase lists (`npm run train:intake`). 44 of 44 hand-written, unseen sentences classified correctly; real users will be messier. | It only pre-fills. The next screen shows what it understood and the person confirms or corrects it. Below 60% confidence it says nothing. |
+| **Intake** ([`src/core/intake.ts`](src/core/intake.ts)) | Reads what someone says or types in Urdu script, Roman Urdu, English or Punjabi and fills in the first form: snake, or dog or other animal (cat, monkey, jackal, bat and other mammals, which WHO treats as rabies exposures), and how many people. | Logistic regression on hashed character n-grams, trained on sentences generated from our own phrase lists (`npm run train:intake`). 67 of 67 hand-written, unseen sentences classified correctly; real users will be messier. What the animal did (bleeding, scratch, only licked) comes from fixed word rules, not the model. | It only pre-fills, and says which answers it filled. What the animal did is left blank when the words do not say it, and "only licked" is never pre-selected. Below 60% confidence it says nothing. |
 | **Availability** ([`src/core/availability.ts`](src/core/availability.ts)) | Estimates the chance the medicine is really on the shelf, from the age of the count, the depth of stock, how fast the facility uses it, and that facility's record with patients. | Logistic regression fitted to 60,000 simulated stock histories (`npm run train:availability`), because no real history exists yet. Each patient confirmation or "not there" report updates the facility's reliability. | It supplies one number to the ranking. No stock, no doctor on duty and a failed fridge are fixed rules it cannot override. |
 | **Forecast** ([`src/core/forecast.ts`](src/core/forecast.ts)) | Predicts which facilities will run out of vaccine or antibody shots first, with a range. | Exponential smoothing over 30 days of daily use. The usage history in the demo is generated. | It ranks warnings for an officer, who decides what to move. |
 
@@ -78,18 +78,19 @@ Three small models, trained by scripts in this repository, run on the device. No
 |---|---|---|
 | Antivenom on the shelf against yearly need | 498 of about 2,010 vials: 76% of patients would go without | Same stock; the gap is reported by tehsil |
 | Expected patients a year within an hour of antivenom (planning model) | 33 | 48 |
-| Treated within the hour (simulation of 250 years) | 11% | 19% with routing and the plan |
+| Treated within the hour (simulation of 250 years) | 11% | 20% with routing and the plan |
+| Median time to antivenom, same patients (simulation) | 44 min | 19 min with routing and the plan |
 | Facilities visited that could not treat, per patient (simulation) | 3.6 | 0 |
-| Snakebite in a village near Kotli Sattian: time to antivenom | about 2 hours | 3 minutes after the plan's stock moves, at the tehsil hospital that had none |
+| Snakebite in a village near Kotli Sattian: time to antivenom | about 2 hours | 3 minutes once the plan's delivery has arrived and been confirmed, at the tehsil hospital that had none |
 
-These figures come from the running app and can be reproduced on the Smart plan and Evidence tabs. They are estimates on simulated stock, not proof.
+These figures come from the running app and can be reproduced on the Smart plan and Evidence tabs. They are estimates on simulated stock, not proof. The Smart plan is advice: it moves whole 10-vial courses only, keeps at least 3 courses at teaching and district hospitals, and a pharmacist checks every move before anything is sent. Moved vials count at the receiving hospital only once its staff confirm they arrived.
 
 ## What is real and what is not
 
 **Real**
 
 - Road travel times between 57 towns and 28 facilities, precomputed from the OpenStreetMap road network, and live road times and routes from the patient's position when online.
-- The ranking rule, the placement solver, the transfer engine, the simulations and the three AI models. 166 unit tests cover them, including every row of our "every situation" table.
+- The ranking rule, the placement solver, the transfer engine, the simulations and the three AI models. 220 unit tests cover them, including every row of our "every situation" table.
 - Live rooms: devices that open the same room share stock, holds and cases through a public message relay. Tested between two separate origins.
 - First-aid text, fixed and bilingual. It was checked against WHO's snakebite first-aid page and rabies fact sheet on 28 Nov 2026 and corrected where it differed. Nothing is generated.
 - Offline use: the app shell, first aid and the 1122 button work with no network.

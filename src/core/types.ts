@@ -48,6 +48,25 @@ export interface FacilityState {
   reports: Partial<Record<Med, number>>;
   /** This facility's record with patients: confirmations against contradictions. Feeds the availability model. */
   trust: { ok: number; bad: number };
+  /**
+   * The fridge failed and has since been reported working again, but nobody has re-checked the
+   * medicine yet. Families are asked to call first until staff tap "Counts are correct".
+   */
+  recheck: boolean;
+  /** Vials sent here by the district office that staff have not yet confirmed receiving. Not on the shelf. */
+  incoming: Incoming[];
+}
+
+/** A delivery on the road: it counts as stock only once the receiving site confirms it arrived. */
+export interface Incoming {
+  id: string;
+  med: Med;
+  vials: number;
+  from: string;
+  sentAt: number;
+  /** Expected arrival, from the road time between the two sites. */
+  arriveAt: number;
+  expiry: string | null;
 }
 
 /** One line of the activity record: what changed, and whether it can be undone. */
@@ -55,7 +74,7 @@ export interface LogEntry {
   id: string;
   at: number;
   facilityId: string;
-  kind: 'stock' | 'fridge' | 'doctor' | 'confirm' | 'transfer' | 'treated' | 'turned_away';
+  kind: 'stock' | 'fridge' | 'doctor' | 'confirm' | 'transfer' | 'received' | 'treated' | 'turned_away' | 'cancelled';
   text: string;
   /** For stock changes: what to reverse. */
   med?: Med;
@@ -73,7 +92,8 @@ export interface Hold {
   expiresAt: number;
 }
 
-export type CaseStatus = 'enroute' | 'ack' | 'treated' | 'turned_away';
+/** 'cancelled': the family chose another place, or cancelled the trip on their phone. */
+export type CaseStatus = 'enroute' | 'ack' | 'treated' | 'turned_away' | 'cancelled';
 
 /** A patient heading to a facility: the heads-up staff see. */
 export interface Case {
@@ -87,8 +107,11 @@ export interface Case {
   etaMin: number;
   createdAt: number;
   status: CaseStatus;
-  /** Set when staff counts dropped below what was being held for this patient. */
-  flag?: 'hold_released';
+  /**
+   * Set when the facility stopped being able to treat this patient after they set off:
+   * the count dropped below what was held for them, or the fridge failed or the doctor left.
+   */
+  flag?: 'hold_released' | 'cannot_treat';
 }
 
 /** A town or village cluster used to model where bites happen. */

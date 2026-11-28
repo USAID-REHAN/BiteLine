@@ -4,15 +4,20 @@
 //   node scripts/train-intake.mjs
 //
 // It builds training sentences from phrase lists in Urdu script, Roman Urdu, English and
-// Punjabi, fits one logistic regression per label on hashed character n-grams, measures
-// itself on hand-written sentences it never saw (src/core/intake.heldout.ts), and writes
-// src/data/intake-model.json. No external data or service is used.
+// Punjabi, fits one logistic regression per bite label (snake; dog or other mammal) on hashed
+// character n-grams, measures itself on hand-written sentences it never saw
+// (src/core/intake.heldout.ts), and writes src/data/intake-model.json. How bad a bite is comes
+// from fixed word rules (readExposure in src/core/intakeFeatures.ts), measured here on the same
+// unseen sentences. No external data or service is used.
+//
+// "dog" is the rabies label: WHO treats bites from cats, monkeys, jackals, foxes, mongooses, bats
+// and other mammals as rabies exposures, so they go the same way as a dog bite.
 
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HELD_OUT } from '../src/core/intake.heldout.ts';
-import { DIM, featureIndices } from '../src/core/intakeFeatures.ts';
+import { DIM, featureIndices, readExposure } from '../src/core/intakeFeatures.ts';
 
 const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'data', 'intake-model.json');
 
@@ -34,6 +39,11 @@ const L = {
   roman: {
     snake: ['saanp', 'sanp', 'saamp', 'samp', 'naag', 'nag', 'kala saanp', 'zehreela saanp', 'cobra', 'sanp'],
     dog: ['kutta', 'kutte', 'kuttay', 'kuta', 'kutay', 'awara kutta', 'awara kuttay', 'pagal kutta', 'pagal kuttay', 'gali ka kutta', 'kutiya', 'kuttiya', 'dog'],
+    other: [
+      'billi', 'bili', 'billa', 'awara billi', 'paltu billi', 'bandar', 'bandr', 'geedar', 'gidar', 'gidad', 'lomri', 'lomdi', 'nevla', 'newla', 'neola', 'nevle', 'newle', 'neole',
+      'chamgadar', 'chamgaadar', 'chamgadad', 'bheriya', 'bhediya', 'bheriye', 'janwar', 'jangli janwar', 'cat', 'monkey',
+    ],
+    lick: ['ne chaat liya', 'ne chaat liya hai', 'ne chata hai', 'ne chaata', 'ne sirf chaata hai'],
     who: ['mere bete ko', 'meri beti ko', 'mere bhai ko', 'meri behan ko', 'mere walid ko', 'abbu ko', 'ammi ko', 'bache ko', 'bachay ko', 'bachi ko', 'mujhe', 'mujhay', 'ek aadmi ko', 'hamsaye ko', 'mere dost ko', 'chacha ko', 'mazdoor ko', 'kisaan ko', ''],
     bit: ['ne kaat liya hai', 'ne kaata hai', 'ne kat liya', 'ne kaat liya', 'kaat gaya hai', 'ne kaata', 'ne kaat khaya'],
     bitSnake: ['ne das liya hai', 'ne dasa hai', 'das gaya hai', 'ne das liya', 'ne dank maara hai'],
@@ -44,7 +54,8 @@ const L = {
     ask: ['kya karun', 'kahan jaun', 'jaldi batao', 'madad chahiye', 'ilaaj kahan hoga', 'hospital kahan hai', 'teeka kahan lagega', ''],
     none: [
       'mujhe bukhar hai', 'sar mein dard hai', 'pet mein dard hai', 'accident ho gaya hai', 'bacha gir gaya hai', 'haddi toot gayi hai', 'saans nahi aa rahi',
-      'bichhu ne kaat liya', 'billi ne kaat liya', 'machhar ne kaata', 'shehad ki makhi ne kaata', 'ulti aa rahi hai', 'chot lag gayi hai', 'jal gaya hai haath',
+      'bichhu ne kaat liya', 'bichhu ne dank maara', 'machhar ne kaata', 'shehad ki makhi ne kaata', 'bhirr ne kaat liya', 'keeray ne kaata', 'makri ne kaata',
+      'cheonti ne kaata', 'ulti aa rahi hai', 'chot lag gayi hai', 'jal gaya hai haath',
       'dawai kahan milegi', 'doctor se milna hai', 'ambulance chahiye', 'khansi ho rahi hai', 'ankh mein dard hai', 'daant mein dard hai', 'salam', 'shukriya',
     ],
     count: [['do', 2], ['teen', 3], ['char', 4], ['chaar', 4], ['panch', 5], ['paanch', 5], ['2', 2], ['3', 3], ['4', 4]],
@@ -53,6 +64,8 @@ const L = {
   urdu: {
     snake: ['سانپ', 'ناگ', 'کالا سانپ', 'زہریلا سانپ', 'کوبرا', 'سانپ'],
     dog: ['کتا', 'کتے', 'آوارہ کتا', 'آوارہ کتے', 'پاگل کتا', 'پاگل کتے', 'گلی کا کتا', 'کتیا'],
+    other: ['بلی', 'آوارہ بلی', 'پالتو بلی', 'بندر', 'گیدڑ', 'لومڑی', 'نیولا', 'نیولے', 'چمگادڑ', 'بھیڑیا', 'جانور', 'جنگلی جانور'],
+    lick: ['نے چاٹ لیا', 'نے چاٹ لیا ہے', 'نے چاٹا ہے', 'نے صرف چاٹا ہے'],
     who: ['میرے بیٹے کو', 'میری بیٹی کو', 'میرے بھائی کو', 'میری بہن کو', 'میرے والد کو', 'ابو کو', 'امی کو', 'بچے کو', 'بچی کو', 'مجھے', 'ایک آدمی کو', 'ہمسائے کو', 'کسان کو', ''],
     bit: ['نے کاٹ لیا ہے', 'نے کاٹا ہے', 'نے کاٹ لیا', 'کاٹ گیا ہے', 'نے کاٹ کھایا'],
     bitSnake: ['نے ڈس لیا ہے', 'نے ڈسا ہے', 'ڈس گیا ہے', 'نے ڈس لیا'],
@@ -63,7 +76,8 @@ const L = {
     ask: ['کیا کروں', 'کہاں جاؤں', 'جلدی بتائیں', 'مدد چاہیے', 'علاج کہاں ہوگا', 'ہسپتال کہاں ہے', 'ٹیکہ کہاں لگے گا', ''],
     none: [
       'مجھے بخار ہے', 'سر میں درد ہے', 'پیٹ میں درد ہے', 'حادثہ ہو گیا ہے', 'بچہ گر گیا ہے', 'ہڈی ٹوٹ گئی ہے', 'سانس نہیں آ رہی',
-      'بچھو نے کاٹ لیا', 'بلی نے کاٹ لیا', 'مچھر نے کاٹا', 'شہد کی مکھی نے کاٹا', 'الٹی آ رہی ہے', 'چوٹ لگ گئی ہے', 'ہاتھ جل گیا ہے',
+      'بچھو نے کاٹ لیا', 'بچھو نے ڈنک مارا', 'مچھر نے کاٹا', 'شہد کی مکھی نے کاٹا', 'بھڑ نے کاٹ لیا', 'کیڑے نے کاٹا', 'چیونٹی نے کاٹا', 'مکڑی نے کاٹا',
+      'الٹی آ رہی ہے', 'چوٹ لگ گئی ہے', 'ہاتھ جل گیا ہے',
       'دوائی کہاں ملے گی', 'ڈاکٹر سے ملنا ہے', 'ایمبولینس چاہیے', 'کھانسی ہو رہی ہے', 'السلام علیکم', 'شکریہ',
     ],
     count: [['دو', 2], ['تین', 3], ['چار', 4], ['پانچ', 5], ['2', 2], ['3', 3]],
@@ -72,6 +86,7 @@ const L = {
   english: {
     snake: ['snake', 'cobra', 'viper', 'krait', 'black snake', 'poisonous snake', 'serpent', 'snake'],
     dog: ['dog', 'stray dog', 'street dog', 'mad dog', 'rabid dog', 'puppy', 'neighbour dog', 'wild dog'],
+    other: ['cat', 'stray cat', 'kitten', 'monkey', 'jackal', 'fox', 'mongoose', 'bat', 'wolf', 'wild animal', 'rabid cat', 'pet cat'],
     who: ['my son', 'my daughter', 'my brother', 'my sister', 'my father', 'my mother', 'a child', 'a man', 'my friend', 'my neighbour', 'a farmer', 'a worker', 'me', 'my uncle'],
     body: ['on the hand', 'on the leg', 'on the foot', 'on the arm', 'on the finger', 'on the face', 'on the neck', 'on the ankle', ''],
     place: ['in the field', 'on the street', 'outside the house', 'on the way home', 'near the school', 'at night', ''],
@@ -80,7 +95,8 @@ const L = {
     ask: ['what should i do', 'where should we go', 'please help', 'need help fast', 'where is the hospital', 'where can i get the injection', ''],
     none: [
       'i have a fever', 'my head hurts', 'stomach pain', 'there was a road accident', 'my child fell down', 'broken bone', 'cannot breathe',
-      'scorpion sting', 'a cat bit me', 'mosquito bites', 'bee sting', 'vomiting', 'burned my hand', 'where can i find medicine', 'i need a doctor',
+      'scorpion sting', 'mosquito bites', 'bee sting', 'wasp sting', 'an ant bit me', 'spider bite', 'insect bite on my arm', 'a scorpion stung my son',
+      'vomiting', 'burned my hand', 'where can i find medicine', 'i need a doctor',
       'need an ambulance', 'bad cough', 'eye pain', 'toothache', 'hello', 'thank you', 'good morning',
     ],
     count: [['two', 2], ['three', 3], ['four', 4], ['five', 5], ['2', 2], ['3', 3], ['4', 4]],
@@ -89,6 +105,8 @@ const L = {
   punjabi: {
     snake: ['sapp', 'sap', 'kala sapp', 'naag'],
     dog: ['kutta', 'kutte', 'kuttay', 'pagal kutta', 'awara kutta'],
+    other: ['billi', 'bandar', 'gidar', 'gidad', 'lumbad', 'nyola', 'chamgidar', 'janwar'],
+    lick: ['ne chattya ae', 'ne chat leya ae'],
     who: ['mere munday nu', 'meri kuri nu', 'mere bhra nu', 'mere pyo nu', 'bache nu', 'menu', 'ik banday nu', ''],
     bit: ['ne vaddya ae', 'ne vadd leya ae', 'vadd gaya ae', 'ne kattya ae'],
     bitSnake: ['lar gaya ae', 'ne dang maarya ae', 'ne das leya ae', 'lar gya'],
@@ -105,27 +123,23 @@ const join2 = (...parts) => parts.filter(Boolean).join(' ').replace(/\s+/g, ' ')
 
 function sentence(lang, kind) {
   const v = L[lang];
-  const label = { snake: 0, dog: 0, bleed: 0, scratch: 0 };
+  const label = { snake: 0, dog: 0 };
   if (kind === 'none') return { text: pick(v.none), label };
 
   label[kind] = 1;
-  const animal = pick(v[kind]);
+  // Four in ten rabies sentences name another mammal, so a cat or a monkey is not read as "none".
+  const animal = kind === 'dog' && v.other && rnd() < 0.4 ? pick(v.other) : pick(v[kind]);
+  // Some families say the animal only licked: still the same label, and the verb must not decide it.
+  const licks = kind === 'dog' && v.lick && rnd() < 0.1;
   const extra = rnd();
   let tail = '';
-  if (kind === 'dog' && extra < 0.34) {
-    tail = pick(v.bleed);
-    label.bleed = 1;
-  } else if (kind === 'dog' && extra < 0.6) {
-    tail = pick(v.scratch);
-    label.scratch = 1;
-  } else if (kind === 'snake' && extra < 0.12) {
-    tail = pick(v.bleed);
-    label.bleed = 1;
-  }
+  if (kind === 'dog' && !licks && extra < 0.34) tail = pick(v.bleed);
+  else if (kind === 'dog' && !licks && extra < 0.6) tail = pick(v.scratch);
+  else if (kind === 'snake' && extra < 0.12) tail = pick(v.bleed);
 
   let text;
   if (lang === 'english') {
-    const verb = pick(['bit', 'has bitten', 'attacked', 'just bit']);
+    const verb = pick(kind === 'dog' ? ['bit', 'has bitten', 'attacked', 'just bit', 'bit', 'scratched', 'licked'] : ['bit', 'has bitten', 'attacked', 'just bit']);
     const who = rnd() < 0.2 ? `${pick(v.count)[0]} ${pick(v.people)}` : pick(v.who);
     const forms = [
       () => join2('a', animal, verb, who, pick(v.body), maybe(0.4, v.place)),
@@ -135,7 +149,7 @@ function sentence(lang, kind) {
     ];
     text = join2(pick(forms)(), tail, maybe(0.4, v.ask));
   } else {
-    const verbs = kind === 'snake' && v.bitSnake ? [...v.bit, ...v.bitSnake, ...v.bitSnake] : v.bit;
+    const verbs = licks ? v.lick : kind === 'snake' && v.bitSnake ? [...v.bit, ...v.bitSnake, ...v.bitSnake] : v.bit;
     const who = v.count && rnd() < 0.2 ? `${pick(v.count)[0]} ${pick(v.people)}` : pick(v.who);
     const forms = [
       () => join2(who, animal, pick(verbs), pick(v.body)),
@@ -173,7 +187,7 @@ const unique = [...new Map(data.map((d) => [d.text, d])).values()];
 
 /* ------------------------------------------------------------------- train */
 
-const HEADS = ['snake', 'dog', 'bleed', 'scratch'];
+const HEADS = ['snake', 'dog'];
 const X = unique.map((d) => featureIndices(d.text));
 const sigmoid = (z) => 1 / (1 + Math.exp(-z));
 
@@ -220,12 +234,6 @@ const predictBite = (text) => {
   if (Math.max(s, d) < THRESHOLD) return null;
   return s > d ? 'snake' : 'dog';
 };
-const predictExposure = (text) => {
-  const b = score('bleed', text);
-  const s = score('scratch', text);
-  if (Math.max(b, s) < THRESHOLD) return null;
-  return b > s ? 'broken' : 'scratch';
-};
 
 let biteRight = 0;
 let expRight = 0;
@@ -237,7 +245,7 @@ for (const h of HELD_OUT) {
   else misses.push(`  bite: wanted ${h.bite}, got ${got}: "${h.text}"`);
   if (h.exposure) {
     expTotal++;
-    const e = predictExposure(h.text);
+    const e = readExposure(h.text);
     if (e === h.exposure) expRight++;
     else misses.push(`  exposure: wanted ${h.exposure}, got ${e}: "${h.text}"`);
   }
@@ -254,6 +262,7 @@ const model = {
 writeFileSync(OUT, JSON.stringify(model));
 
 console.log(`Trained on ${unique.length} generated sentences (${DIM} features, ${HEADS.length} labels).`);
+console.log(`  of which ${unique.filter((d) => d.label.dog).length} rabies (dog or other mammal), ${unique.filter((d) => d.label.snake).length} snake, ${unique.filter((d) => !d.label.dog && !d.label.snake).length} neither.`);
 console.log(`Held-out, hand-written: bite type ${biteRight}/${HELD_OUT.length}, exposure ${expRight}/${expTotal}.`);
 if (misses.length) console.log(`Misses:\n${misses.join('\n')}`);
 console.log(`Wrote ${OUT}`);

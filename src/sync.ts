@@ -16,7 +16,11 @@ import { useStore } from './store';
  * server with facility logins. Nothing personal is ever sent: the state holds no names or numbers.
  */
 
-const RELAYS = ['wss://test.mosquitto.org:8081', 'wss://broker.emqx.io:8084/mqtt'];
+/**
+ * Free public relays, tried in turn. Venue and university Wi-Fi often block these ports, so the
+ * single-device demo page never depends on them.
+ */
+const RELAYS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081'];
 const ROOM_KEY = 'biteline-room';
 const topic = (room: string) => `biteline/v${STATE_VERSION}/${room}/world`;
 
@@ -27,9 +31,11 @@ interface LinkState {
   room: string | null;
   /** When this device last sent or received the shared state. */
   lastSyncAt: number | null;
+  /** A change made on this device has not reached the relay yet (the connection dropped). */
+  unsent: boolean;
 }
 
-export const useLink = create<LinkState>(() => ({ status: 'off', room: null, lastSyncAt: null }));
+export const useLink = create<LinkState>(() => ({ status: 'off', room: null, lastSyncAt: null, unsent: false }));
 
 interface Message {
   rev: number;
@@ -67,11 +73,15 @@ export function shouldApply(msg: { rev: number; from: string }, localRev: number
 }
 
 function publish(room: string, world: World) {
-  if (!client?.connected) return;
+  if (!client?.connected) {
+    // Sent as soon as the connection is back, so the phone never claims a message got through.
+    useLink.setState({ unsent: true });
+    return;
+  }
   rev += 1;
   const message: Message = { rev, from: me, world };
   client.publish(topic(room), JSON.stringify(message), { retain: true, qos: 0 });
-  useLink.setState({ lastSyncAt: Date.now() });
+  useLink.setState({ lastSyncAt: Date.now(), unsent: false });
 }
 
 export function leaveRoom(): void {
@@ -85,7 +95,7 @@ export function leaveRoom(): void {
   } catch {
     /* private mode: nothing to forget */
   }
-  useLink.setState({ status: 'off', room: null, lastSyncAt: null });
+  useLink.setState({ status: 'off', room: null, lastSyncAt: null, unsent: false });
 }
 
 export async function joinRoom(rawCode: string): Promise<void> {
@@ -133,7 +143,11 @@ export async function joinRoom(rawCode: string): Promise<void> {
 
   client = connected;
   client.on('close', () => useLink.getState().room === room && useLink.setState({ status: 'connecting' }));
-  client.on('connect', () => useLink.getState().room === room && useLink.setState({ status: 'live' }));
+  client.on('connect', () => {
+    if (useLink.getState().room !== room) return;
+    useLink.setState({ status: 'live' });
+    if (useLink.getState().unsent) publish(room, useStore.getState().world);
+  });
   client.on('message', (_topic, payload) => {
     let msg: Message;
     try {

@@ -47,6 +47,11 @@ export const REPORT_OUT_HOURS = 24;
 export const REPORTS_TO_BLOCK = 2;
 /** How much one unconfirmed report cuts the chance we assign to "the medicine is there". */
 export const ONE_REPORT_FACTOR = 0.35;
+/**
+ * After a fridge failure, stock is not trusted again until staff re-check it: until then the
+ * chance we assign to "the medicine is there" is cut by this factor and families are asked to call.
+ */
+export const RECHECK_FACTOR = 0.5;
 /** Staff can undo a stock change for this long. */
 export const UNDO_MINUTES = 10;
 /** Offer a closer vaccine-only centre when the nearest with both medicines is this much farther. */
@@ -81,4 +86,4 @@ export const MED_LABEL: Record<Med, string> = {
 };
 
 /** Bump when the saved state shape changes; older saved state is replaced by seed data. */
-export const STATE_VERSION = 4;
+export const STATE_VERSION = 5;
