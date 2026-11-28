@@ -141,7 +141,7 @@ export default function Facility({ facilityId, onSelect }: { facilityId: string;
               </Pill>
             </div>
 
-            <div className="mt-4 grid gap-4 sm:grid-cols-3 min-[820px]:grid-cols-1 min-[1100px]:grid-cols-3">
+            <div className="mt-4 grid gap-4 min-[640px]:max-[819px]:grid-cols-3 min-[1280px]:grid-cols-3">
               <Stepper label={MED_LABEL.asv} sub={MED_NAME.asv.ur} {...tile('asv')} value={state.stock.asv} onStep={(d) => adjustStock(id, 'asv', d)} bigStep={ASV_VIALS_PER_COURSE} flashKey={`asv-${state.stock.asv}`} />
               <Stepper label={MED_LABEL.arv} sub={MED_NAME.arv.ur} {...tile('arv')} value={state.stock.arv} onStep={(d) => adjustStock(id, 'arv', d)} flashKey={`arv-${state.stock.arv}`} />
               <Stepper label={MED_LABEL.rig} sub={MED_NAME.rig.ur} {...tile('rig')} value={state.stock.rig} onStep={(d) => adjustStock(id, 'rig', d)} flashKey={`rig-${state.stock.rig}`} />
@@ -204,7 +204,7 @@ export default function Facility({ facilityId, onSelect }: { facilityId: string;
             {/* On the demo page the switches come first: they are what the walk-through uses. */}
             <div className={isEmbedded() ? 'order-first mb-8' : 'mt-8'}>
             <h2 className="text-[22px] font-extrabold text-ink">Can you treat patients right now?</h2>
-            <div className="mt-4 grid gap-4 sm:grid-cols-2 min-[820px]:grid-cols-1 min-[1100px]:grid-cols-2">
+            <div className="mt-4 grid gap-4 min-[640px]:max-[819px]:grid-cols-2 min-[1280px]:grid-cols-2">
               <Toggle
                 icon={<ThermometerSnowflake size={20} />}
                 label="Medicine fridge"
