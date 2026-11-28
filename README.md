@@ -6,11 +6,11 @@ After a snakebite or a dog bite, BiteLine sends you to the nearest place that ha
 
 CYE Hackathon 2026 · Track 2, Healthcare · *Sahi jagah, sahi waqt*
 
-- Live demo: _add deployment link_
+- Live demo: https://usaid-rehan.github.io/BiteLine/ (all three screens together: https://usaid-rehan.github.io/BiteLine/#/demo)
 - Video walkthrough (2 min): _add link_
 - Team: _add names and university_
 
-> **This is a prototype running on demo data.** Stock levels, phone numbers and private hospital names are simulated, and the app says so on every screen. No clinician has reviewed the rules yet. It does not replace a doctor. In an emergency in Pakistan, call 1122.
+> **This is a prototype running on demo data.** Stock levels and private hospital names are simulated, and the app says so on every screen. No clinician has reviewed the rules yet. It does not replace a doctor. In an emergency in Pakistan, call 1122.
 
 ## Why
 
@@ -131,8 +131,8 @@ npm run verify:facilities    # check public facilities against OpenStreetMap
 
 The build is a static site with relative paths and hash routing, so it works on any static host.
 
+- **GitHub Pages (how the live demo is hosted):** `npm run deploy` builds and publishes `dist` to the `gh-pages` branch.
 - **Vercel or Netlify:** import the repository. Build command `npm run build`, output directory `dist`.
-- **GitHub Pages:** publish the contents of `dist`.
 
 ### Rebuild the travel-time data (optional)
 
