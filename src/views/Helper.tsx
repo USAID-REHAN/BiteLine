@@ -1,8 +1,8 @@
 import {
-  ArrowLeft, ArrowRight, CalendarPlus, Check, CircleCheck, Clock, Dog, MapPin, MessageCircle, Minus, Navigation, Phone, Plus, TriangleAlert, Users,
-  Volume2, VolumeX, WifiOff, X,
+  ArrowLeft, ArrowRight, CalendarPlus, Check, CircleCheck, Clock, Dog, Loader, MapPin, MessageCircle, Minus, Navigation, Phone, Plus, TriangleAlert,
+  Users, Volume2, VolumeX, WifiOff, X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { HELP_POINT_RADIUS_KM } from '../core/constants';
 import { FIRST_AID } from '../core/firstAid';
 import { facilityToFacilityMin, fetchRoadTimes, fetchRoute, haversineKm, regionContains, travelFromPoint } from '../core/geo';
@@ -10,9 +10,9 @@ import { exposureCategory, nextVisit, pepSchedule, toICS } from '../core/rabies'
 import { rankFacilities, type Blocked, type Option } from '../core/ranking';
 import type { Bite, Facility, LatLng, Med } from '../core/types';
 import { DEMO_SPOTS, FACILITIES, HELP_POINTS } from '../data/places';
-import { formatClock, useT } from '../i18n';
-import { useHour, useNow, useOnline, useStore } from '../store';
-import { BrandMark, DemoStrip, SnakeGlyph } from '../ui/bits';
+import { formatClock, useT, type Key } from '../i18n';
+import { useHour, useNow, useOnline, useStore, type FollowUp } from '../store';
+import { BrandMark, SnakeGlyph } from '../ui/bits';
 import RegionMap, { type MapDot, type MapLine } from '../ui/RegionMap';
 
 type Step = 'home' | 'triage' | 'aid' | 'where' | 'journey' | 'done';
@@ -24,6 +24,8 @@ interface Origin extends LatLng {
 }
 
 const GPS_ID = 'gps';
+const STEP_INDEX: Partial<Record<Step, number>> = { triage: 0, aid: 1, where: 2, journey: 3 };
+const STEP_NAME: Key[] = ['stepDetails', 'stepAid', 'stepWhere', 'stepWay'];
 
 /** Reads text aloud when the device has a voice for the language. Many phones have Urdu; many laptops do not. */
 function useSpeech(lang: 'ur' | 'en') {
@@ -62,6 +64,30 @@ function useSpeech(lang: 'ur' | 'en') {
   return { available: supported && hasVoice, speaking, speak, stop };
 }
 
+/**
+ * The bar under every screen. The 1122 call never moves, and the one thing to do next sits
+ * beside it, where a thumb already is. Nobody has to scroll to find the way forward.
+ */
+function BottomBar({ primary }: { primary?: { label: string; onClick: () => void; icon?: ReactNode } }) {
+  const { t } = useT();
+  return (
+    <div className="fixed inset-x-0 bottom-0 z-20 mx-auto max-w-[480px] border-t border-line bg-white/95 px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] backdrop-blur">
+      <div className="flex gap-3">
+        <a href="tel:1122" aria-label={t('call1122')} className={`btn btn-lg btn-danger ${primary ? 'shrink-0 !px-4' : 'flex-1'}`}>
+          <Phone size={22} strokeWidth={2.6} />
+          {primary ? <span className="latin text-[19px] font-extrabold">1122</span> : <span className="ur-tight">{t('call1122')}</span>}
+        </a>
+        {primary && (
+          <button type="button" onClick={primary.onClick} className="btn btn-lg btn-primary min-w-0 flex-1 !px-3 whitespace-nowrap">
+            {primary.icon}
+            <span className="ur-tight truncate">{primary.label}</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function Helper() {
   const { t, lang } = useT();
   const setLang = useStore((s) => s.setLang);
@@ -86,6 +112,13 @@ export default function Helper() {
     window.scrollTo(0, 0);
   }, [step]);
 
+  // Shown inside a phone frame (landing page, demo page): no scrollbar, as on a real phone.
+  useEffect(() => {
+    if (window.self === window.top) return;
+    document.documentElement.classList.add('in-phone');
+    return () => document.documentElement.classList.remove('in-phone');
+  }, []);
+
   const category: 2 | 3 | null = bite === 'dog' ? (visitDay != null ? 2 : exposureCategory({ skinBroken, headOrNeck })) : null;
 
   const begin = (b: Bite) => {
@@ -106,39 +139,62 @@ export default function Helper() {
 
   const back: Partial<Record<Step, Step>> = { triage: 'home', aid: 'triage', where: visitDay != null ? 'home' : 'aid' };
   const BackIcon = lang === 'ur' ? ArrowRight : ArrowLeft;
+  const stepIndex = STEP_INDEX[step];
+  const seg = (on: boolean) => `rounded-full px-3.5 py-1.5 text-[14px] font-bold transition-colors ${on ? 'bg-ink text-white' : 'text-ink-2'}`;
 
   return (
-    <div lang={lang} dir={lang === 'ur' ? 'rtl' : 'ltr'} className="mx-auto flex min-h-dvh max-w-[480px] flex-col bg-white shadow-[0_0_0_1px_var(--color-line)]">
-      <DemoStrip>{t('demoData')}</DemoStrip>
-      <header className="flex items-center justify-between gap-3 px-4 py-3">
+    <div lang={lang} dir={lang === 'ur' ? 'rtl' : 'ltr'} className="mx-auto flex min-h-dvh max-w-[480px] flex-col bg-white sm:shadow-[0_0_0_1px_var(--color-line),var(--shadow-soft)]">
+      <p className="flex items-center justify-center gap-2 bg-amber-soft px-4 py-1 text-center text-[12.5px] font-semibold text-amber-deep">
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber" />
+        {t('demoShort')}
+      </p>
+
+      <header className="flex items-center justify-between gap-3 px-4 pt-3 pb-2">
         <div className="flex items-center gap-2">
           {back[step] ? (
-            <button type="button" onClick={() => setStep(back[step]!)} className="-ms-2 grid h-11 w-11 place-items-center rounded-full text-ink active:bg-page" aria-label={t('back')}>
+            <button type="button" onClick={() => setStep(back[step]!)} className="-ms-2 grid h-11 w-11 place-items-center rounded-full text-ink hover:bg-page" aria-label={t('back')}>
               <BackIcon size={24} />
             </button>
           ) : (
-            <BrandMark size={32} />
+            <BrandMark size={34} />
           )}
-          <span className="latin text-lg font-extrabold tracking-tight">BiteLine</span>
+          <span className="latin text-[19px] font-extrabold tracking-tight">BiteLine</span>
         </div>
-        <button
-          type="button"
-          onClick={() => setLang(lang === 'ur' ? 'en' : 'ur')}
-          className="rounded-full border border-line px-4 py-1.5 text-sm font-semibold text-ink active:bg-page"
-          lang={lang === 'ur' ? 'en' : 'ur'}
-        >
-          {lang === 'ur' ? <span className="latin">English</span> : 'اردو'}
-        </button>
+        <div role="group" aria-label={t('language')} className="flex rounded-full bg-page p-1 ring-1 ring-line ring-inset">
+          <button type="button" lang="ur" aria-pressed={lang === 'ur'} onClick={() => setLang('ur')} className={`ur-tight ${seg(lang === 'ur')}`}>
+            اردو
+          </button>
+          <button type="button" lang="en" aria-pressed={lang === 'en'} onClick={() => setLang('en')} className={`latin ${seg(lang === 'en')}`}>
+            English
+          </button>
+        </div>
       </header>
 
+      {stepIndex != null && (
+        <div className="px-4 pb-1">
+          <div className="flex gap-1.5" role="progressbar" aria-valuemin={1} aria-valuemax={4} aria-valuenow={stepIndex + 1} aria-label={t('stepOf', { n: stepIndex + 1 })}>
+            {STEP_NAME.map((_, i) => (
+              <span key={i} className={`h-1.5 flex-1 rounded-full transition-colors ${i <= stepIndex ? 'bg-sign' : 'bg-line'}`} />
+            ))}
+          </div>
+          <p className="mt-1.5 flex items-center gap-2 text-[13px] font-semibold text-ink-3">
+            <span className="latin" dir="ltr">
+              {stepIndex + 1}/4
+            </span>
+            <span>{t(STEP_NAME[stepIndex])}</span>
+          </p>
+        </div>
+      )}
+
       {!online && (
-        <div className="mx-4 mb-2 flex items-center gap-2 rounded-lg bg-page px-3 py-2 text-sm text-ink-2">
+        <div className="mx-4 mt-1 flex items-center gap-2 rounded-xl bg-page px-3 py-2 text-sm font-semibold text-ink-2">
           <WifiOff size={16} className="shrink-0" />
           {t('offline')}
         </div>
       )}
 
-      <main className="flex-1 px-4 pb-28">
+      {/* No entrance animation here: this screen is for emergencies, and the fixed action bar must never move. */}
+      <main key={step} className="flex-1 px-4 pb-32">
         {step === 'home' && (
           <Home
             onPick={begin}
@@ -214,47 +270,56 @@ export default function Helper() {
         )}
         {step === 'done' && <Done bite={bite} onRestart={restart} />}
       </main>
-
-      <div className="fixed inset-x-0 bottom-0 z-20 mx-auto max-w-[480px] border-t border-line bg-white/95 px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] backdrop-blur">
-        <a href="tel:1122" className="flex h-14 items-center justify-center gap-3 rounded-xl bg-rescue text-lg font-bold text-white active:bg-rescue-deep">
-          <Phone size={22} strokeWidth={2.6} />
-          <span className="ur-tight">{t('call1122')}</span>
-        </a>
-      </div>
     </div>
   );
 }
 
 /* ------------------------------------------------------------------ home */
 
+function BiteTile({ bite, onPick, icon }: { bite: Bite; onPick: (b: Bite) => void; icon: ReactNode }) {
+  const { t, lang, other } = useT();
+  return (
+    <button type="button" onClick={() => onPick(bite)} className="sign flex min-h-[124px] w-full items-center justify-between gap-4 text-start">
+      <span className="min-w-0">
+        <span className="block text-[30px] font-bold">{t(bite)}</span>
+        {/* Both scripts on the two buttons that matter most, whichever language is chosen. */}
+        <span lang={lang === 'ur' ? 'en' : 'ur'} className={`mt-0.5 block text-[16px] font-semibold opacity-80 ${lang === 'ur' ? 'latin' : 'ur-tight'}`}>
+          {other(bite)}
+        </span>
+      </span>
+      {icon}
+    </button>
+  );
+}
+
 function Home({
   onPick, followUp, onFollowUp, onClearFollowUp,
 }: {
   onPick: (b: Bite) => void;
-  followUp: ReturnType<typeof useStore.getState>['followUp'];
+  followUp: FollowUp | null;
   onFollowUp: (day: number) => void;
   onClearFollowUp: () => void;
 }) {
   const { t } = useT();
   return (
-    <div className="pt-2">
-      <h1 className="text-[34px] font-extrabold tracking-tight text-ink">{t('whatHappened')}</h1>
-      <p className="mt-1 text-[15px] text-ink-2">{t('forHelpers')}</p>
+    <div className="pt-3">
+      <h1 className="text-[36px] font-extrabold tracking-tight text-ink">{t('whatHappened')}</h1>
+      <p className="text-[16px] text-ink-2">{t('forHelpers')}</p>
 
-      <div className="mt-6 grid gap-4">
-        <button type="button" onClick={() => onPick('snake')} className="sign flex items-center justify-between gap-4 text-start active:brightness-95">
-          <span className="text-[28px] font-bold">{t('snake')}</span>
-          <SnakeGlyph className="h-16 w-16 shrink-0" />
-        </button>
-        <button type="button" onClick={() => onPick('dog')} className="sign flex items-center justify-between gap-4 text-start active:brightness-95">
-          <span className="text-[28px] font-bold">{t('dog')}</span>
-          <Dog className="h-16 w-16 shrink-0" strokeWidth={1.8} />
-        </button>
+      <div className="mt-5 grid gap-4">
+        <BiteTile bite="snake" onPick={onPick} icon={<SnakeGlyph className="h-[72px] w-[72px] shrink-0" />} />
+        <BiteTile bite="dog" onPick={onPick} icon={<Dog className="h-[72px] w-[72px] shrink-0" strokeWidth={1.7} />} />
       </div>
 
       {followUp && <FollowUpCard followUp={followUp} onFind={onFollowUp} onClear={onClearFollowUp} />}
 
-      <p className="mt-8 text-sm text-ink-3">{t('disclaimer')}</p>
+      <p className="mt-6 flex items-start gap-2 text-[14.5px] font-semibold text-ink-2">
+        <Check size={17} strokeWidth={3} className="mt-1 shrink-0 text-sign" />
+        {t('trust')}
+      </p>
+      <p className="mt-2 text-[14px] text-ink-3">{t('disclaimer')}</p>
+
+      <BottomBar />
     </div>
   );
 }
@@ -268,14 +333,14 @@ function VisitList({ day0, done }: { day0: string; done: number[] }) {
       {visits.map((v) => {
         const isDone = done.includes(v.day);
         return (
-          <li key={v.day} className={`flex items-center justify-between gap-3 rounded-lg px-3 py-2 ${isDone ? 'bg-sign-soft' : 'bg-page'}`}>
-            <span className="flex items-center gap-2 font-semibold">
-              {isDone ? <CircleCheck size={18} className="text-sign" /> : <Clock size={18} className="text-ink-3" />}
+          <li key={v.day} className={`flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 ${isDone ? 'bg-sign-soft' : 'bg-white ring-1 ring-line ring-inset'}`}>
+            <span className="flex items-center gap-2.5 font-bold text-ink">
+              {isDone ? <CircleCheck size={19} className="text-sign" /> : <Clock size={19} className="text-ink-3" />}
               <span>
                 {t('day')} <span className="latin">{v.day}</span>
               </span>
             </span>
-            <span className="text-sm text-ink-2">{isDone ? t('done') : fmt(v.date)}</span>
+            <span className={`text-[14.5px] font-semibold ${isDone ? 'text-sign-deep' : 'text-ink-2'}`}>{isDone ? t('done') : fmt(v.date)}</span>
           </li>
         );
       })}
@@ -283,21 +348,21 @@ function VisitList({ day0, done }: { day0: string; done: number[] }) {
   );
 }
 
-function FollowUpCard({ followUp, onFind, onClear }: { followUp: NonNullable<ReturnType<typeof useStore.getState>['followUp']>; onFind: (day: number) => void; onClear: () => void }) {
+function FollowUpCard({ followUp, onFind, onClear }: { followUp: FollowUp; onFind: (day: number) => void; onClear: () => void }) {
   const { t } = useT();
   const next = nextVisit(pepSchedule(new Date(followUp.day0)), followUp.done);
   return (
-    <section className="mt-6 rounded-2xl border-2 border-cold bg-cold-soft/50 p-4">
-      <h2 className="text-lg font-bold text-ink">{next ? t('nextVisit') : t('pepDone')}</h2>
+    <section className="mt-5 rounded-2xl bg-cold-soft p-4">
+      <h2 className="text-[19px] font-extrabold text-ink">{next ? t('nextVisit') : t('pepDone')}</h2>
       <VisitList day0={followUp.day0} done={followUp.done} />
       {next ? (
-        <button type="button" onClick={() => onFind(next.day)} className="mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-cold font-bold text-white active:brightness-95">
+        <button type="button" onClick={() => onFind(next.day)} className="btn mt-3 w-full bg-cold text-white hover:brightness-95">
           <MapPin size={18} />
-          {t('findVaccine')}
+          <span className="ur-tight">{t('findVaccine')}</span>
         </button>
       ) : (
-        <button type="button" onClick={onClear} className="mt-3 h-11 w-full rounded-xl border border-line bg-white font-semibold text-ink">
-          {t('endCourse')}
+        <button type="button" onClick={onClear} className="btn btn-quiet mt-3 w-full">
+          <span className="ur-tight">{t('endCourse')}</span>
         </button>
       )}
     </section>
@@ -306,22 +371,34 @@ function FollowUpCard({ followUp, onFind, onClear }: { followUp: NonNullable<Ret
 
 /* ---------------------------------------------------------------- triage */
 
+function Question({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div>
+      <p className="text-[18px] font-bold text-ink">{label}</p>
+      <div className="mt-2.5">{children}</div>
+    </div>
+  );
+}
+
 function YesNo({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
   const { t } = useT();
-  const base = 'h-12 flex-1 rounded-xl border-2 text-lg font-bold';
+  const cell = (on: boolean) =>
+    `flex h-14 flex-1 items-center justify-center gap-2 rounded-xl border-[1.5px] text-[19px] font-bold transition-colors ${on ? 'border-sign bg-sign text-white' : 'border-line bg-white text-ink hover:border-ink-3'}`;
   return (
-    <div className="mt-2 flex gap-3">
-      <button type="button" aria-pressed={value} onClick={() => onChange(true)} className={`${base} ${value ? 'border-sign bg-sign text-white' : 'border-line bg-white text-ink'}`}>
-        {t('yes')}
+    <div className="flex gap-3">
+      <button type="button" aria-pressed={value} onClick={() => onChange(true)} className={cell(value)}>
+        {value && <Check size={20} strokeWidth={3} />}
+        <span className="ur-tight">{t('yes')}</span>
       </button>
-      <button type="button" aria-pressed={!value} onClick={() => onChange(false)} className={`${base} ${!value ? 'border-sign bg-sign text-white' : 'border-line bg-white text-ink'}`}>
-        {t('no')}
+      <button type="button" aria-pressed={!value} onClick={() => onChange(false)} className={cell(!value)}>
+        {!value && <Check size={20} strokeWidth={3} />}
+        <span className="ur-tight">{t('no')}</span>
       </button>
     </div>
   );
 }
 
-function OriginPicker({ origin, setOrigin }: { origin: Origin; setOrigin: (o: Origin) => void }) {
+function OriginPicker({ origin, setOrigin, compact = false }: { origin: Origin; setOrigin: (o: Origin) => void; compact?: boolean }) {
   const { t, lang } = useT();
   const [error, setError] = useState<'gps' | 'outside' | null>(null);
 
@@ -340,31 +417,34 @@ function OriginPicker({ origin, setOrigin }: { origin: Origin; setOrigin: (o: Or
 
   return (
     <div>
-      <label htmlFor="origin" className="block text-[17px] font-bold text-ink">
+      <label htmlFor="origin" className={`block font-bold text-ink ${compact ? 'text-[14px] text-ink-3' : 'text-[18px]'}`}>
         {t('whereAreYou')}
       </label>
-      <select
-        id="origin"
-        value={origin.id}
-        onChange={(e) => {
-          if (e.target.value === GPS_ID) return locate();
-          const spot = DEMO_SPOTS.find((s) => s.id === e.target.value);
-          if (spot) {
-            setError(null);
-            setOrigin(spot);
-          }
-        }}
-        className="mt-2 h-12 w-full rounded-xl border-2 border-line bg-white px-3 text-[16px] font-semibold text-ink"
-      >
-        <option value={GPS_ID}>{t('useGps')}</option>
-        {DEMO_SPOTS.map((s) => (
-          <option key={s.id} value={s.id}>
-            {lang === 'ur' ? s.nameUr : s.name}
-          </option>
-        ))}
-      </select>
+      <div className="relative mt-2">
+        <MapPin size={18} className="pointer-events-none absolute start-3.5 top-1/2 -translate-y-1/2 text-cold" />
+        <select
+          id="origin"
+          value={origin.id}
+          onChange={(e) => {
+            if (e.target.value === GPS_ID) return locate();
+            const spot = DEMO_SPOTS.find((s) => s.id === e.target.value);
+            if (spot) {
+              setError(null);
+              setOrigin(spot);
+            }
+          }}
+          className="field !h-13 !ps-11"
+        >
+          <option value={GPS_ID}>{t('useGps')}</option>
+          {DEMO_SPOTS.map((s) => (
+            <option key={s.id} value={s.id}>
+              {lang === 'ur' ? s.nameUr : s.name}
+            </option>
+          ))}
+        </select>
+      </div>
       {error && (
-        <p className="mt-2 flex items-start gap-2 rounded-lg bg-amber-soft px-3 py-2 text-sm text-ink">
+        <p className="mt-2 flex items-start gap-2 rounded-xl bg-amber-soft px-3 py-2 text-[14.5px] font-semibold text-ink">
           <TriangleAlert size={16} className="mt-1 shrink-0 text-amber-deep" />
           {error === 'gps' ? t('gpsFailed') : t('outside')}
         </p>
@@ -387,47 +467,45 @@ function Triage(props: {
 }) {
   const { t } = useT();
   const { bite, patients, setPatients } = props;
+  const round = 'grid h-14 w-14 shrink-0 place-items-center rounded-full transition-colors';
   return (
-    <div className="grid gap-6 pt-2">
-      <h1 className="flex items-center gap-3 text-[28px] font-extrabold text-ink">
-        {bite === 'snake' ? <SnakeGlyph className="h-9 w-9 text-sign" /> : <Dog className="h-9 w-9 text-sign" />}
+    <div className="grid gap-7 pt-3">
+      <h1 className="flex items-center gap-3 text-[30px] font-extrabold tracking-tight text-ink">
+        <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-sign text-white">
+          {bite === 'snake' ? <SnakeGlyph className="h-8 w-8" /> : <Dog className="h-8 w-8" strokeWidth={1.8} />}
+        </span>
         {t(bite)}
       </h1>
 
-      <div>
-        <p className="text-[17px] font-bold text-ink">{t('howMany')}</p>
-        <div className="mt-2 flex items-center gap-4">
-          <button type="button" onClick={() => setPatients(Math.max(1, patients - 1))} disabled={patients <= 1} aria-label="-" className="grid h-12 w-12 place-items-center rounded-xl border-2 border-ink text-ink disabled:border-line disabled:text-none">
+      <Question label={t('howMany')}>
+        <div dir="ltr" className="flex items-center justify-between gap-4 rounded-2xl bg-page p-2 ring-1 ring-line ring-inset">
+          <button type="button" onClick={() => setPatients(Math.max(1, patients - 1))} disabled={patients <= 1} aria-label="-" className={`${round} border-[1.5px] border-ink bg-white text-ink disabled:border-line disabled:text-none`}>
             <Minus size={22} strokeWidth={3} />
           </button>
-          <span className="latin flex min-w-16 items-center justify-center gap-2 text-4xl font-extrabold tabular-nums">
-            <Users size={22} className="text-ink-3" />
+          <span className="latin flex items-center gap-2.5 text-[40px] leading-none font-extrabold tabular-nums">
+            <Users size={24} className="text-ink-3" />
             {patients}
           </span>
-          <button type="button" onClick={() => setPatients(Math.min(12, patients + 1))} aria-label="+" className="grid h-12 w-12 place-items-center rounded-xl bg-ink text-white">
+          <button type="button" onClick={() => setPatients(Math.min(12, patients + 1))} aria-label="+" className={`${round} bg-ink text-white`}>
             <Plus size={22} strokeWidth={3} />
           </button>
         </div>
-      </div>
+      </Question>
 
       {bite === 'dog' && (
         <>
-          <div>
-            <p className="text-[17px] font-bold text-ink">{t('skinBroken')}</p>
+          <Question label={t('skinBroken')}>
             <YesNo value={props.skinBroken} onChange={props.setSkinBroken} />
-          </div>
-          <div>
-            <p className="text-[17px] font-bold text-ink">{t('headNeck')}</p>
+          </Question>
+          <Question label={t('headNeck')}>
             <YesNo value={props.headOrNeck} onChange={props.setHeadOrNeck} />
-          </div>
+          </Question>
         </>
       )}
 
       <OriginPicker origin={props.origin} setOrigin={props.setOrigin} />
 
-      <button type="button" onClick={props.onNext} className="h-14 rounded-xl bg-sign text-lg font-bold text-white active:bg-sign-deep">
-        {t('showAid')}
-      </button>
+      <BottomBar primary={{ label: t('showAid'), onClick: props.onNext }} />
     </div>
   );
 }
@@ -441,52 +519,51 @@ function FirstAid({ bite, category, onNext }: { bite: Bite; category: 2 | 3 | nu
   const need = bite === 'snake' ? t('needSnake') : category === 3 ? t('needDog3') : t('needDog2');
 
   return (
-    <div className="pt-2">
+    <div className="pt-3">
       <div className="flex items-center justify-between gap-3">
-        <h1 className="text-[28px] font-extrabold text-ink">{t('doNow')}</h1>
+        <h1 className="text-[30px] font-extrabold tracking-tight text-ink">{t('doNow')}</h1>
         {speech.available && (
           <button
             type="button"
             onClick={() => (speech.speaking ? speech.stop() : speech.speak([...aid.do.map((s) => s[lang]), t('doNot'), ...aid.dont.map((s) => s[lang])]))}
-            className="flex h-11 items-center gap-2 rounded-full border-2 border-ink px-4 font-bold text-ink active:bg-page"
+            className="btn btn-quiet !min-h-11 !rounded-full !px-4"
           >
             {speech.speaking ? <VolumeX size={18} /> : <Volume2 size={18} />}
-            {speech.speaking ? t('stop') : t('listen')}
+            <span className="ur-tight">{speech.speaking ? t('stop') : t('listen')}</span>
           </button>
         )}
       </div>
 
-      <ol className="mt-4 grid gap-3">
+      <ol className="mt-4 grid gap-1">
         {aid.do.map((s, i) => (
-          <li key={i} className="flex gap-3">
-            <span className="latin mt-1 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-sign text-base font-extrabold text-white">{i + 1}</span>
-            <span className="text-[18px] font-semibold text-ink">{s[lang]}</span>
+          <li key={i} className="flex gap-3.5 rounded-2xl px-1 py-2">
+            <span className="latin mt-1 grid h-9 w-9 shrink-0 place-items-center rounded-full bg-sign text-[17px] font-extrabold text-white">{i + 1}</span>
+            <span className="text-[18.5px] font-semibold text-ink">{s[lang]}</span>
           </li>
         ))}
       </ol>
 
-      <h2 className="mt-7 text-[22px] font-extrabold text-rescue-deep">{t('doNot')}</h2>
-      <ul className="mt-3 grid gap-2.5">
-        {aid.dont.map((s, i) => (
-          <li key={i} className="flex gap-3">
-            <span className="mt-1.5 grid h-7 w-7 shrink-0 place-items-center rounded-full bg-rescue-soft text-rescue-deep">
-              <X size={16} strokeWidth={3.2} />
-            </span>
-            <span className="text-[17px] text-ink">{s[lang]}</span>
-          </li>
-        ))}
-      </ul>
+      <section className="mt-5 rounded-2xl bg-rescue-soft p-4">
+        <h2 className="text-[21px] font-extrabold text-rescue-deep">{t('doNot')}</h2>
+        <ul className="mt-2 grid gap-2">
+          {aid.dont.map((s, i) => (
+            <li key={i} className="flex gap-3">
+              <span className="mt-1.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-rescue text-white">
+                <X size={14} strokeWidth={3.5} />
+              </span>
+              <span className="text-[17px] text-ink">{s[lang]}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
 
-      <p className="mt-6 rounded-xl bg-sign-soft px-4 py-3 text-[16px] font-semibold text-sign-deep">{need}</p>
+      <p className="mt-4 rounded-2xl bg-sign-tint px-4 py-3 text-[16px] font-semibold text-sign-deep ring-1 ring-sign-soft ring-inset">{need}</p>
 
-      <button type="button" onClick={onNext} className="mt-4 flex h-14 w-full items-center justify-center gap-2 rounded-xl bg-sign text-lg font-bold text-white active:bg-sign-deep">
-        <MapPin size={20} />
-        {t('findMedicine')}
-      </button>
-
-      <p className="latin mt-4 text-xs text-ink-3" dir="ltr">
+      <p className="latin mt-4 text-[12px] text-ink-3" dir="ltr">
         {t('source')}: {aid.source}
       </p>
+
+      <BottomBar primary={{ label: t('findMedicine'), onClick: onNext, icon: <MapPin size={20} className="shrink-0" /> }} />
     </div>
   );
 }
@@ -504,7 +581,7 @@ function SignCard({ facility, minutes, label, tone = 'green' }: { facility: Faci
           {label}
         </p>
         <p className="shrink-0 leading-none">
-          <span className="latin text-[48px] font-extrabold tabular-nums">{Math.round(minutes)}</span>
+          <span className="latin text-[50px] font-extrabold tracking-tight tabular-nums">{Math.round(minutes)}</span>
           <span className="ms-1.5 text-lg font-bold" lang={lang}>
             {t('minutes')}
           </span>
@@ -515,6 +592,29 @@ function SignCard({ facility, minutes, label, tone = 'green' }: { facility: Faci
       </p>
       <p className="latin text-[17px] font-semibold opacity-95">{facility.name}</p>
     </div>
+  );
+}
+
+function PlaceRow({ name, sub, minutes, tone, onClick }: { name: string; sub: ReactNode; minutes: number; tone: 'ok' | 'blocked'; onClick?: () => void }) {
+  const { t } = useT();
+  const body = (
+    <>
+      <span className="min-w-0">
+        <span className={`block font-bold ${tone === 'ok' ? 'text-ink' : 'text-ink-2'}`}>{name}</span>
+        <span className={`flex items-center gap-1.5 text-[14.5px] ${tone === 'ok' ? 'text-ink-2' : 'font-semibold text-rescue-deep'}`}>{sub}</span>
+      </span>
+      <span className={`shrink-0 text-[21px] font-extrabold ${tone === 'ok' ? 'text-ink' : 'text-ink-3'}`}>
+        <span className="latin tabular-nums">{Math.round(minutes)}</span> <span className="text-[14px] font-bold">{t('minutes')}</span>
+      </span>
+    </>
+  );
+  const frame = 'flex w-full items-center justify-between gap-3 rounded-2xl px-4 py-3 text-start';
+  return onClick ? (
+    <button type="button" onClick={onClick} className={`${frame} border-[1.5px] border-line bg-white transition-colors hover:border-sign`}>
+      {body}
+    </button>
+  ) : (
+    <div className={`${frame} bg-page`}>{body}</div>
   );
 }
 
@@ -558,9 +658,7 @@ function Where({
 
   const best = result.options[0] as Option | undefined;
   const others = result.options.slice(1, 3);
-  const closerBlocked: Blocked[] = best
-    ? result.blocked.filter((b) => b.travelMin < best.travelMin).slice(0, 4)
-    : result.blocked.slice(0, 4);
+  const closerBlocked: Blocked[] = best ? result.blocked.filter((b) => b.travelMin < best.travelMin).slice(0, 4) : result.blocked.slice(0, 4);
 
   // Tell the helper when the answer changed under them because a facility's state changed,
   // and only then: picking another location or getting better travel times is not news.
@@ -597,70 +695,65 @@ function Where({
   const helpPoint = HELP_POINTS.find((h) => h.kind === 'motorway' && haversineKm(origin, h) <= HELP_POINT_RADIUS_KM);
 
   const dots: MapDot[] = [
-    ...closerBlocked.map((b) => ({ ...b.facility, id: `b-${b.facility.id}`, label: `${b.facility.name}: ${block(b.why, b.med)}`, color: '#c7d0cb', ring: '#d62839', radius: 6 })),
-    ...others.map((o) => ({ ...o.facility, id: `o-${o.facility.id}`, label: `${o.facility.name}, ${Math.round(o.travelMin)} min`, color: '#3e9b6e', radius: 7 })),
-    ...(target ? [{ ...target, id: `t-${target.id}`, label: target.name, color: '#0a5c3a', radius: 11, permanent: true }] : []),
-    { id: 'you', lat: origin.lat, lng: origin.lng, label: lang === 'ur' ? origin.nameUr : origin.name, color: '#1f6fb2', radius: 8 },
+    ...closerBlocked.map((b) => ({ ...b.facility, id: `b-${b.facility.id}`, label: `${b.facility.name}: ${block(b.why, b.med)}`, color: '#ffffff', ring: '#d62839', radius: 6 })),
+    ...others.map((o) => ({ ...o.facility, id: `o-${o.facility.id}`, label: `${o.facility.name}, ${Math.round(o.travelMin)} min`, color: '#1e8a5a', radius: 7 })),
+    ...(target ? [{ ...target, id: `t-${target.id}`, label: target.name, color: '#0a5c3a', radius: 12, ringWidth: 3.5, permanent: true }] : []),
+    { id: 'you', lat: origin.lat, lng: origin.lng, label: lang === 'ur' ? origin.nameUr : origin.name, color: '#1463b0', radius: 8, ringWidth: 3 },
   ];
   const lines: MapLine[] = target
     ? [{ id: `r-${target.id}-${route ? 'road' : 'straight'}`, points: route ?? [[origin.lat, origin.lng], [target.lat, target.lng]], color: '#0a5c3a', dashed: !route, animate: !!route }]
     : [];
 
   return (
-    <div className="grid gap-4 pt-1">
-      <OriginPicker origin={origin} setOrigin={setOrigin} />
+    <div className="grid gap-4 pt-2">
+      <OriginPicker origin={origin} setOrigin={setOrigin} compact />
 
-      {notice === 'redirected' && <p className="rounded-xl bg-sign-soft px-4 py-3 text-[15px] font-semibold text-sign-deep">{t('redirected')}</p>}
+      {notice === 'redirected' && <p className="rounded-2xl bg-sign-tint px-4 py-3 text-[15px] font-semibold text-sign-deep ring-1 ring-sign-soft ring-inset">{t('redirected')}</p>}
       {changed && (
-        <p className="flash flex items-center gap-2 rounded-xl border-2 border-amber px-4 py-3 text-[15px] font-bold text-ink" role="status">
-          <TriangleAlert size={18} className="shrink-0 text-amber-deep" />
+        <p className="flash flex items-center gap-2.5 rounded-2xl bg-amber-soft px-4 py-3 text-[15.5px] font-bold text-ink" role="status">
+          <span className="live-dot h-2.5 w-2.5 shrink-0 rounded-full bg-amber" />
           {t('routeChanged')}
         </p>
       )}
-      {helpPoint && (
-        <p className="sign sign--blue text-[15px] font-semibold">{t('motorway', { exit: (lang === 'ur' ? helpPoint.exitUr : helpPoint.exit) ?? '' })}</p>
-      )}
+      {helpPoint && <p className="sign sign--blue text-[15px] font-semibold">{t('motorway', { exit: (lang === 'ur' ? helpPoint.exitUr : helpPoint.exit) ?? '' })}</p>}
 
       {best ? (
-        <section key={best.facility.id} className="grid gap-3">
+        <section key={best.facility.id} className="enter grid gap-3">
           <SignCard facility={best.facility} minutes={best.travelMin} label={t('goHere')} />
 
-          <ul className="grid gap-1.5">
+          <ul className="grid gap-1.5 px-1">
             {best.reasons.map((r) => {
               const warn = r === 'stale' || r === 'last_units';
               return (
-                <li key={r} className="flex items-start gap-2 text-[16px] text-ink">
+                <li key={r} className="flex items-start gap-2.5 text-[16px] text-ink">
                   {warn ? <TriangleAlert size={18} className="mt-1 shrink-0 text-amber-deep" /> : <Check size={18} strokeWidth={3} className="mt-1 shrink-0 text-sign" />}
-                  <span className={warn ? 'font-semibold' : ''}>{reason(r, best.ageHours)}</span>
+                  <span className={warn ? 'font-bold' : ''}>{reason(r, best.ageHours)}</span>
                 </li>
               );
             })}
           </ul>
-          <p className="text-sm text-ink-3">
+          <p className="px-1 text-[13.5px] text-ink-3">
             <span className="latin font-bold text-ink-2">{Math.round(best.confidence * 100)}%</span> {t('chanceThere')}
             <span className="mx-2 text-line">|</span>
             {travel.byRoad ? t('roadTimes') : t('estTimes')}
           </p>
 
-          <button type="button" onClick={() => onGo(best)} className="flex h-14 items-center justify-center gap-2 rounded-xl bg-sign text-lg font-bold text-white active:bg-sign-deep">
-            {t('weAreGoing')}
-          </button>
           {best.stale && (
-            <a href={`tel:${best.facility.phone.replace(/\s/g, '')}`} className="flex h-12 items-center justify-center gap-2 rounded-xl border-2 border-amber bg-amber-soft font-bold text-ink">
+            <a href={`tel:${best.facility.phone.replace(/\s/g, '')}`} className="btn bg-amber-soft text-ink ring-1 ring-amber ring-inset">
               <Phone size={18} />
-              {t('callToCheck')}
+              <span className="ur-tight">{t('callToCheck')}</span>
             </a>
           )}
         </section>
       ) : result.split ? (
-        <section className="rounded-2xl border-2 border-amber bg-amber-soft/60 p-4">
+        <section className="rounded-2xl bg-amber-soft p-4">
           <p className="text-[17px] font-bold text-ink">{t('splitTitle')}</p>
           <ul className="mt-3 grid gap-2">
             {result.split.map((p) => (
-              <li key={p.facility.id} className="flex items-center justify-between gap-3 rounded-lg bg-white px-3 py-2">
+              <li key={p.facility.id} className="flex items-center justify-between gap-3 rounded-xl bg-white px-3.5 py-2.5">
                 <span className="min-w-0">
                   <span className="block font-bold">{lang === 'ur' ? p.facility.nameUr : p.facility.name}</span>
-                  <span className="text-sm text-ink-2">
+                  <span className="text-[14.5px] text-ink-2">
                     <span className="latin">{p.patients}</span> {t('people')}
                   </span>
                 </span>
@@ -673,7 +766,7 @@ function Where({
         </section>
       ) : (
         <section className="grid gap-3">
-          <div className="rounded-2xl border-2 border-rescue bg-rescue-soft p-4">
+          <div className="rounded-2xl bg-rescue-soft p-4">
             <p className="text-[18px] font-bold text-rescue-deep">{t('nothing')}</p>
             <p className="mt-1 text-[16px] text-ink">{t('nothingDo')}</p>
           </div>
@@ -681,23 +774,21 @@ function Where({
         </section>
       )}
 
-      <RegionMap dots={dots} lines={lines} fit={target ? [origin, target] : [origin]} fitKey={`${origin.lat},${origin.lng},${target?.id}`} className="h-56 rounded-2xl border border-line" />
+      <RegionMap dots={dots} lines={lines} fit={target ? [origin, target] : [origin]} fitKey={`${origin.lat},${origin.lng},${target?.id}`} className="h-56 rounded-2xl ring-1 ring-line" />
 
       {others.length > 0 && (
         <section>
-          <h2 className="text-[16px] font-bold text-ink-2">{t('otherPlaces')}</h2>
+          <h2 className="px-1 text-[15px] font-bold text-ink-3">{t('otherPlaces')}</h2>
           <ul className="mt-2 grid gap-2">
             {others.map((o) => (
               <li key={o.facility.id}>
-                <button type="button" onClick={() => onGo(o)} className="flex w-full items-center justify-between gap-3 rounded-xl border border-line bg-white px-4 py-3 text-start active:bg-page">
-                  <span className="min-w-0">
-                    <span className="block font-bold text-ink">{lang === 'ur' ? o.facility.nameUr : o.facility.name}</span>
-                    <span className="text-sm text-ink-2">{reason(o.reasons.includes('patient_confirmed') ? 'patient_confirmed' : o.stale ? 'stale' : 'fresh', o.ageHours)}</span>
-                  </span>
-                  <span className="shrink-0 text-xl font-extrabold text-ink">
-                    <span className="latin">{Math.round(o.travelMin)}</span> <span className="text-sm font-bold">{t('minutes')}</span>
-                  </span>
-                </button>
+                <PlaceRow
+                  name={lang === 'ur' ? o.facility.nameUr : o.facility.name}
+                  sub={reason(o.reasons.includes('patient_confirmed') ? 'patient_confirmed' : o.stale ? 'stale' : 'fresh', o.ageHours)}
+                  minutes={o.travelMin}
+                  tone="ok"
+                  onClick={() => onGo(o)}
+                />
               </li>
             ))}
           </ul>
@@ -706,30 +797,44 @@ function Where({
 
       {closerBlocked.length > 0 && (
         <section>
-          <h2 className="text-[16px] font-bold text-ink-2">{t('cantTreat')}</h2>
+          <h2 className="px-1 text-[15px] font-bold text-ink-3">{t('cantTreat')}</h2>
           <ul className="mt-2 grid gap-2">
             {closerBlocked.map((b) => (
-              <li key={b.facility.id} className="flex items-center justify-between gap-3 rounded-xl bg-page px-4 py-3">
-                <span className="min-w-0">
-                  <span className="block font-semibold text-ink-2">{lang === 'ur' ? b.facility.nameUr : b.facility.name}</span>
-                  <span className="flex items-center gap-1.5 text-sm font-semibold text-rescue-deep">
-                    <X size={14} strokeWidth={3} className="shrink-0" />
-                    {block(b.why, b.med)}
-                  </span>
-                </span>
-                <span className="shrink-0 text-lg font-bold text-ink-3">
-                  <span className="latin">{Math.round(b.travelMin)}</span> <span className="text-sm">{t('minutes')}</span>
-                </span>
+              <li key={b.facility.id}>
+                <PlaceRow
+                  name={lang === 'ur' ? b.facility.nameUr : b.facility.name}
+                  sub={
+                    <>
+                      <X size={14} strokeWidth={3.5} className="shrink-0" />
+                      {block(b.why, b.med)}
+                    </>
+                  }
+                  minutes={b.travelMin}
+                  tone="blocked"
+                />
               </li>
             ))}
           </ul>
         </section>
       )}
+
+      <BottomBar primary={best ? { label: t('weAreGoing'), onClick: () => onGo(best) } : undefined} />
     </div>
   );
 }
 
 /* --------------------------------------------------------------- journey */
+
+function StatusLine({ state, children }: { state: 'done' | 'waiting'; children: ReactNode }) {
+  return (
+    <li className="flex items-start gap-3">
+      <span className={`mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full ${state === 'done' ? 'bg-sign text-white' : 'bg-white text-ink-3 ring-1 ring-line ring-inset'}`}>
+        {state === 'done' ? <Check size={16} strokeWidth={3.2} /> : <Loader size={15} className="animate-spin [animation-duration:2.4s]" />}
+      </span>
+      <span className={`text-[16.5px] ${state === 'done' ? 'font-bold text-ink' : 'font-semibold text-ink-3'}`}>{children}</span>
+    </li>
+  );
+}
 
 function Journey({
   caseId, facility, travelMin, bite, category, onTreated, onTurnedAway, onReroute,
@@ -748,6 +853,7 @@ function Journey({
   const hold = useStore((s) => s.world.holds.find((h) => h.caseId === caseId));
   const resolveCase = useStore((s) => s.resolveCase);
   const [arrived, setArrived] = useState(false);
+  const askRef = useRef<HTMLDivElement>(null);
 
   // Staff can close the case from their side; follow them.
   const status = c?.status;
@@ -756,77 +862,72 @@ function Journey({
     else if (status === 'turned_away') onTurnedAway();
   }, [status]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {
+    if (arrived) askRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [arrived]);
+
   const meds: Med[] = bite === 'snake' ? ['asv'] : category === 3 ? ['arv', 'rig'] : ['arv'];
   const mapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${facility.lat},${facility.lng}&travelmode=driving`;
   const shareText = `${facility.name} / ${facility.nameUr}\n${meds.map((m) => med(m)).join(' + ')}: ${t('goHere')} (${Math.round(travelMin)} min)\n${mapsUrl}\nBiteLine (demo)`;
 
   return (
-    <div className="grid gap-4 pt-1">
+    <div className="grid gap-4 pt-2">
       <SignCard facility={facility} minutes={travelMin} label={t('goHere')} />
 
       {c?.flag === 'hold_released' ? (
-        <div className="rounded-2xl border-2 border-rescue bg-rescue-soft p-4">
-          <p className="flex items-start gap-2 text-[17px] font-bold text-rescue-deep">
+        <div className="rounded-2xl bg-rescue-soft p-4">
+          <p className="flex items-start gap-2.5 text-[17px] font-bold text-rescue-deep">
             <TriangleAlert size={20} className="mt-1 shrink-0" />
             {t('holdLost')}
           </p>
-          <button type="button" onClick={onReroute} className="mt-3 h-12 w-full rounded-xl bg-rescue font-bold text-white">
-            {t('seeOptions')}
+          <button type="button" onClick={onReroute} className="btn btn-danger mt-3 w-full">
+            <span className="ur-tight">{t('seeOptions')}</span>
           </button>
         </div>
       ) : (
-        <div className="grid gap-2 rounded-2xl bg-sign-soft p-4 text-sign-deep">
-          <p className="flex items-start gap-2 text-[17px] font-bold">
-            <CircleCheck size={20} className="mt-1 shrink-0" />
-            {status === 'ack' ? t('ready') : t('headsUp')}
-          </p>
-          {hold && (
-            <p className="flex items-start gap-2 text-[15px] font-semibold">
-              <Clock size={18} className="mt-1 shrink-0" />
-              {t('held', { time: formatClock(hold.expiresAt) })}
-            </p>
-          )}
-        </div>
+        <ul className="grid gap-3 rounded-2xl bg-sign-tint p-4 ring-1 ring-sign-soft ring-inset">
+          <StatusLine state="done">{t('headsUp')}</StatusLine>
+          {hold && <StatusLine state="done">{t('held', { time: formatClock(hold.expiresAt) })}</StatusLine>}
+          <StatusLine state={status === 'ack' ? 'done' : 'waiting'}>{status === 'ack' ? t('ready') : t('waitingConfirm')}</StatusLine>
+        </ul>
       )}
 
-      <p className="text-[15px] text-ink-2">{t('keepAid')}</p>
-
       <div className="grid gap-2.5">
-        <a href={mapsUrl} target="_blank" rel="noopener noreferrer" className="flex h-13 items-center justify-center gap-2 rounded-xl bg-ink py-3.5 font-bold text-white">
-          <Navigation size={18} />
-          {t('openMaps')}
+        <a href={mapsUrl} target="_blank" rel="noopener noreferrer" className="btn btn-lg btn-dark">
+          <Navigation size={19} />
+          <span className="ur-tight">{t('openMaps')}</span>
         </a>
         <div className="grid grid-cols-2 gap-2.5">
-          <a href={`https://wa.me/?text=${encodeURIComponent(shareText)}`} target="_blank" rel="noopener noreferrer" className="flex items-center justify-center gap-2 rounded-xl border-2 border-line bg-white px-2 py-3 text-[15px] font-bold text-ink">
+          <a href={`https://wa.me/?text=${encodeURIComponent(shareText)}`} target="_blank" rel="noopener noreferrer" className="btn btn-quiet !px-2 !text-[15px]">
             <MessageCircle size={18} className="shrink-0" />
-            {t('whatsapp')}
+            <span className="ur-tight">{t('whatsapp')}</span>
           </a>
-          <a href={`tel:${facility.phone.replace(/\s/g, '')}`} className="flex items-center justify-center gap-2 rounded-xl border-2 border-line bg-white px-2 py-3 text-[15px] font-bold text-ink">
+          <a href={`tel:${facility.phone.replace(/\s/g, '')}`} className="btn btn-quiet !px-2 !text-[15px]">
             <Phone size={18} className="shrink-0" />
-            {t('callHospital')}
+            <span className="ur-tight">{t('callHospital')}</span>
           </a>
         </div>
       </div>
 
-      {!arrived ? (
-        <button type="button" onClick={() => setArrived(true)} className="mt-2 h-14 rounded-xl border-2 border-sign bg-white text-lg font-bold text-sign active:bg-sign-soft">
-          {t('arrived')}
-        </button>
-      ) : (
-        <div className="mt-2 rounded-2xl border-2 border-ink p-4">
-          <p className="text-[19px] font-extrabold text-ink">{t('gotIt')}</p>
+      <p className="px-1 text-[15px] text-ink-2">{t('keepAid')}</p>
+
+      {arrived && (
+        <div ref={askRef} className="enter rounded-2xl border-[1.5px] border-ink p-4">
+          <p className="text-[20px] font-extrabold text-ink">{t('gotIt')}</p>
           <div className="mt-3 grid gap-2.5">
-            <button type="button" onClick={() => resolveCase(caseId, 'treated')} className="flex h-13 items-center justify-center gap-2 rounded-xl bg-sign py-3.5 text-[17px] font-bold text-white">
+            <button type="button" onClick={() => resolveCase(caseId, 'treated')} className="btn btn-lg btn-primary">
               <Check size={20} strokeWidth={3} />
-              {t('gotYes')}
+              <span className="ur-tight">{t('gotYes')}</span>
             </button>
-            <button type="button" onClick={() => resolveCase(caseId, 'turned_away')} className="flex h-13 items-center justify-center gap-2 rounded-xl border-2 border-rescue bg-white py-3.5 text-[17px] font-bold text-rescue-deep">
+            <button type="button" onClick={() => resolveCase(caseId, 'turned_away')} className="btn btn-lg bg-white text-rescue-deep ring-[1.5px] ring-rescue ring-inset hover:bg-rescue-soft">
               <X size={20} strokeWidth={3} />
-              {t('gotNo')}
+              <span className="ur-tight">{t('gotNo')}</span>
             </button>
           </div>
         </div>
       )}
+
+      <BottomBar primary={arrived ? undefined : { label: t('arrived'), onClick: () => setArrived(true) }} />
     </div>
   );
 }
@@ -849,21 +950,21 @@ function Done({ bite, onRestart }: { bite: Bite; onRestart: () => void }) {
 
   return (
     <div className="grid gap-4 pt-4">
-      <div className="grid place-items-center gap-2 rounded-2xl bg-sign-soft px-4 py-8 text-center text-sign-deep">
-        <CircleCheck size={56} strokeWidth={1.8} />
-        <h1 className="text-[28px] font-extrabold">{t('treated')}</h1>
-        <p className="text-[16px] font-semibold">{t('thanks')}</p>
+      <div className="sign grid place-items-center gap-1 py-8 text-center">
+        <CircleCheck size={60} strokeWidth={1.7} />
+        <h1 className="text-[30px] font-extrabold">{t('treated')}</h1>
+        <p className="px-4 text-[16px] font-semibold opacity-90">{t('thanks')}</p>
       </div>
 
       {bite === 'dog' && followUp && (
-        <section className="rounded-2xl border-2 border-cold p-4">
+        <section className="rounded-2xl bg-cold-soft p-4">
           <h2 className="text-[19px] font-extrabold text-ink">{remaining.length === 2 ? t('pepTitle') : remaining.length === 1 ? t('pepOneLeft') : t('pepDone')}</h2>
           <VisitList day0={followUp.day0} done={followUp.done} />
           {remaining.length > 0 && (
             <>
-              <button type="button" onClick={downloadCalendar} className="mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-cold font-bold text-white">
+              <button type="button" onClick={downloadCalendar} className="btn mt-3 w-full bg-cold text-white hover:brightness-95">
                 <CalendarPlus size={18} />
-                {t('addCalendar')}
+                <span className="ur-tight">{t('addCalendar')}</span>
               </button>
               <p className="mt-3 text-[15px] text-ink-2">{t('pepNote')}</p>
             </>
@@ -871,9 +972,7 @@ function Done({ bite, onRestart }: { bite: Bite; onRestart: () => void }) {
         </section>
       )}
 
-      <button type="button" onClick={onRestart} className="h-12 rounded-xl border-2 border-line bg-white font-bold text-ink">
-        {t('startOver')}
-      </button>
+      <BottomBar primary={{ label: t('startOver'), onClick: onRestart }} />
     </div>
   );
 }

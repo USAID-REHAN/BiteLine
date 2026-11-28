@@ -1,7 +1,7 @@
 import {
   ArrowRight, Check, CloudRain, Download, FlaskConical, Play, Scale, Snowflake, Stethoscope, TriangleAlert, Truck, X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ASV_VIALS_PER_COURSE, FAIR_SHARE_SLACK, MED_LABEL } from '../core/constants';
 import { annualCourses, regionCourses } from '../core/demand';
 import { zoneToFacilityMin } from '../core/geo';
@@ -18,8 +18,9 @@ import type { FacilityState } from '../core/types';
 import { FACILITIES, FACILITY_BY_ID, TEHSILS, TRAVEL_SOURCE, ZONES, ZONE_BY_ID } from '../data/places';
 import { formatAge } from '../i18n';
 import { useNow, useStore } from '../store';
-import { Pill, Toggle } from '../ui/bits';
+import { More, Pill, Toggle } from '../ui/bits';
 import { GapBar, OutcomeBar, OutcomeLegend } from '../ui/charts';
+import { PageBand } from '../ui/chrome';
 import RegionMap, { type MapDot, type MapLine } from '../ui/RegionMap';
 
 type Tab = 'today' | 'plan' | 'stock' | 'evidence';
@@ -32,6 +33,20 @@ const EXCLUDED_TEXT: Record<Exclusion, string> = {
 
 const fmt1 = (n: number) => (Math.round(n * 10) / 10).toLocaleString();
 const patientsText = (n: number) => `${fmt1(n)} patient${Math.round(n * 10) === 10 ? '' : 's'}`;
+
+function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="border-t border-line px-6 py-6 first:border-t-0">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-[19px] font-extrabold text-ink">{title}</h2>
+        {aside}
+      </div>
+      <div className="mt-4">{children}</div>
+    </section>
+  );
+}
+
+const TH = 'py-2 text-[13px] font-bold text-ink-3';
 
 export default function Officer() {
   const states = useStore((s) => s.world.states);
@@ -70,12 +85,13 @@ export default function Officer() {
   const transfers = useMemo(() => (plan ? transfersForPlan(states, input, plan.courses) : []), [plan, states, input]);
   const fresh = FACILITIES.filter((f) => dataAgeHours(states[f.id], now) <= 24).length;
   const noStore = tehsilsWithoutStore(input);
+  const gapPct = Math.round((1 - Math.floor(haveVials / ASV_VIALS_PER_COURSE) / (needVials / ASV_VIALS_PER_COURSE)) * 100);
 
   const dots: MapDot[] = [
     ...(tab === 'plan'
       ? ZONES.map((z) => ({
-          ...z, id: `z-${z.id}`, color: '#6b7d74', ring: '#6b7d74', opacity: 0.14,
-          radius: 3 + Math.sqrt(annualCourses(z, monsoon)) * 2,
+          ...z, id: `z-${z.id}`, color: '#1463b0', ring: '#1463b0', ringWidth: 1, ringOpacity: 0.35, opacity: 0.1,
+          radius: 4 + Math.sqrt(annualCourses(z, monsoon)) * 2.4,
           label: `${z.name}: about ${fmt1(annualCourses(z, monsoon))} snakebite patients a year need antivenom`,
         }))
       : []),
@@ -83,10 +99,11 @@ export default function Officer() {
       const s = states[f.id];
       const site = input.sites.find((x) => x.id === f.id)!;
       const usable = site.eligible && s.stock.asv >= ASV_VIALS_PER_COURSE;
-      const color = !s.fridgeOk ? '#d62839' : usable ? '#0a5c3a' : s.stock.asv > 0 ? '#f5b301' : '#c7d0cb';
+      const none = s.stock.asv === 0 && s.fridgeOk;
+      const color = !s.fridgeOk ? '#d62839' : usable ? '#0a5c3a' : s.stock.asv > 0 ? '#f2b705' : '#ffffff';
       return {
-        ...f, id: `f-${f.id}`, color, ring: '#10231b',
-        radius: 5 + Math.sqrt(s.stock.asv) * 0.9,
+        ...f, id: `f-${f.id}`, color, ring: none ? '#6c7c74' : '#ffffff', ringWidth: none ? 2 : 2.5,
+        radius: 6 + Math.sqrt(s.stock.asv) * 1.05,
         label: `${f.name}: ${s.stock.asv} antivenom, ${s.stock.arv} vaccine, ${s.stock.rig} antibody. Updated ${formatAge(dataAgeHours(s, now), 'en')} ago`,
       };
     }),
@@ -96,7 +113,7 @@ export default function Officer() {
       ? transfers.map((m) => ({
           id: `${m.from}-${m.to}-${m.vials}`,
           points: [[FACILITY_BY_ID[m.from].lat, FACILITY_BY_ID[m.from].lng], [FACILITY_BY_ID[m.to].lat, FACILITY_BY_ID[m.to].lng]],
-          color: '#1f6fb2', weight: 1.5 + Math.min(4, m.vials / 20), dashed: true,
+          color: '#1463b0', weight: 1.5 + Math.min(4, m.vials / 20), dashed: true,
         }))
       : [];
 
@@ -108,63 +125,56 @@ export default function Officer() {
   ];
 
   return (
-    <div className="mx-auto max-w-[1400px] px-4 py-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-sm font-semibold text-ink-3">District health office</p>
-          <h1 className="text-[28px] font-extrabold tracking-tight text-ink">Rawalpindi, Murree and Attock</h1>
-        </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={monsoon}
-          onClick={() => setMonsoon(!monsoon)}
-          className={`flex h-11 items-center gap-2 rounded-full border-2 px-4 font-bold ${monsoon ? 'border-cold bg-cold text-white' : 'border-line bg-white text-ink'}`}
-        >
-          <CloudRain size={18} />
-          Monsoon mode {monsoon ? 'on' : 'off'}
-        </button>
-      </div>
-
-      {/* The gap: the one number government needs. */}
-      <section className="mt-5 rounded-2xl bg-white p-5">
-        <div className="grid gap-5 lg:grid-cols-[1.3fr_1fr] lg:items-center">
-          <div>
-            <p className="text-[15px] text-ink-2">Antivenom, in vials{monsoon ? ' (monsoon rate, annualised)' : ''}</p>
-            <p className="mt-1 text-[40px] leading-tight font-extrabold tracking-tight text-ink">
-              {Math.round((1 - Math.floor(haveVials / ASV_VIALS_PER_COURSE) / (needVials / ASV_VIALS_PER_COURSE)) * 100)}% of patients would go without
+    <div className="min-h-dvh bg-page">
+      <PageBand active="/officer" wide>
+        <div className="grid gap-x-12 gap-y-8 pt-4 pb-9 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] lg:items-end">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-[14px] font-bold text-white/65">District health office</p>
+                <h1 className="mt-1 text-[30px] leading-tight font-extrabold tracking-tight">Rawalpindi, Murree and Attock</h1>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={monsoon}
+                onClick={() => setMonsoon(!monsoon)}
+                className={`flex h-10 items-center gap-2 rounded-full px-4 text-[14px] font-bold transition-colors ${monsoon ? 'bg-amber text-ink' : 'text-white ring-1 ring-white/30 ring-inset hover:bg-white/10'}`}
+              >
+                <CloudRain size={17} />
+                Monsoon mode {monsoon ? 'on' : 'off'}
+              </button>
+            </div>
+            <p className="mt-7 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+              <span className="text-[72px] leading-none font-extrabold tracking-tight tabular-nums">{gapPct}%</span>
+              <span className="max-w-sm text-[20px] leading-snug font-bold text-white/90">
+                of snakebite patients would go without antivenom{monsoon ? ' at the monsoon rate' : ''}
+              </span>
             </p>
-            <div className="mt-3">
-              <GapBar need={needVials} have={haveVials} unit="vials" />
+            <div className="mt-5 max-w-2xl">
+              <GapBar need={needVials} have={haveVials} />
             </div>
           </div>
-          <dl className="grid grid-cols-3 gap-4">
-            <Fact value={String(stranded)} label="vials that cannot treat anyone where they sit" tone={stranded > 0 ? 'warn' : 'ok'} />
-            <Fact value={`${fresh} of ${FACILITIES.length}`} label="facilities confirmed their counts in the last 24 hours" tone={fresh < FACILITIES.length * 0.6 ? 'warn' : 'ok'} />
-            <Fact value={String(alerts.length)} label="things to act on today" tone={alerts.length ? 'warn' : 'ok'} />
+          <dl className="grid grid-cols-3 divide-x divide-white/15">
+            <Fact value={String(stranded)} label="vials that cannot treat anyone where they sit" alert={stranded > 0} />
+            <Fact value={`${fresh}/${FACILITIES.length}`} label="facilities confirmed their counts in the last day" alert={fresh < FACILITIES.length * 0.6} />
+            <Fact value={String(alerts.length)} label="things to act on today" alert={alerts.length > 0} />
           </dl>
         </div>
-      </section>
+      </PageBand>
 
-      <div className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
-        <div className="min-w-0">
-          <div role="tablist" className="flex gap-1 rounded-xl bg-white p-1">
+      <main className="mx-auto grid max-w-[1480px] gap-6 px-5 py-6 sm:px-8 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+        <div className="panel min-w-0 overflow-hidden">
+          <div role="tablist" className="flex gap-7 overflow-x-auto overflow-y-hidden border-b border-line px-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {tabs.map((x) => (
-              <button
-                key={x.id}
-                type="button"
-                role="tab"
-                aria-selected={tab === x.id}
-                onClick={() => setTab(x.id)}
-                className={`flex h-11 flex-1 items-center justify-center gap-2 rounded-lg text-[15px] font-bold ${tab === x.id ? 'bg-ink text-white' : 'text-ink-2 hover:bg-page'}`}
-              >
+              <button key={x.id} type="button" role="tab" aria-selected={tab === x.id} onClick={() => setTab(x.id)} className="tab flex items-center gap-2">
                 {x.label}
-                {x.count ? <span className={`rounded-full px-2 text-xs ${tab === x.id ? 'bg-white text-ink' : 'bg-amber text-ink'}`}>{x.count}</span> : null}
+                {x.count ? <span className="rounded-full bg-amber px-2 py-0.5 text-[12px] leading-none font-extrabold text-ink">{x.count}</span> : null}
               </button>
             ))}
           </div>
 
-          <div className="mt-4">
+          <div key={tab} className="enter">
             {tab === 'today' && <Today alerts={alerts} states={states} plan={plan} monsoon={monsoon} />}
             {tab === 'plan' && (
               <Plan
@@ -177,41 +187,43 @@ export default function Officer() {
           </div>
         </div>
 
-        <aside className="min-w-0 xl:sticky xl:top-4 xl:self-start">
-          <RegionMap dots={dots} lines={lines} fit={FACILITIES} fitKey="region" className="h-[520px] rounded-2xl border border-line bg-white" />
-          <ul className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-sm text-ink-2">
-            <Legend color="#0a5c3a" text="Can treat a snakebite now" />
-            <Legend color="#f5b301" text="Has antivenom it cannot use" />
-            <Legend color="#d62839" text="Fridge not working" />
-            <Legend color="#c7d0cb" text="No antivenom" />
-            {tab === 'plan' && <Legend color="#6b7d74" faint text="Where bites are expected" />}
-            {tab === 'plan' && <Legend color="#1f6fb2" line text="Suggested stock move" />}
-          </ul>
-          <p className="mt-2 text-xs text-ink-3">
-            Circle size shows antivenom held. Travel times: {TRAVEL_SOURCE === 'osrm' ? 'road network (OpenStreetMap), precomputed' : 'straight-line estimates'}.
+        <aside className="min-w-0 xl:sticky xl:top-5 xl:self-start">
+          <div className="panel relative overflow-hidden">
+            <RegionMap dots={dots} lines={lines} fit={FACILITIES} fitKey="region" tone="quiet" maxZoom={10} className="h-[560px]" />
+            <ul className="absolute start-3 bottom-3 z-10 grid gap-1.5 rounded-xl bg-white/95 px-3.5 py-3 text-[13px] font-semibold text-ink-2 shadow-[var(--shadow-soft)] backdrop-blur">
+              <Legend color="#0a5c3a" text="Can treat a snakebite now" />
+              <Legend color="#f2b705" text="Has antivenom it cannot use" />
+              <Legend color="#d62839" text="Fridge not working" />
+              <Legend color="#ffffff" ring text="No antivenom" />
+              {tab === 'plan' && <Legend color="#1463b0" faint text="Where bites are expected" />}
+              {tab === 'plan' && <Legend color="#1463b0" line text="Suggested stock move" />}
+            </ul>
+          </div>
+          <p className="mt-2 px-1 text-[13px] text-ink-3">
+            Bigger circles hold more antivenom. Travel times: {TRAVEL_SOURCE === 'osrm' ? 'OpenStreetMap road network' : 'straight-line estimates'}.
           </p>
         </aside>
-      </div>
+      </main>
     </div>
   );
 }
 
-function Fact({ value, label, tone }: { value: string; label: string; tone: 'ok' | 'warn' }) {
+function Fact({ value, label, alert }: { value: string; label: string; alert: boolean }) {
   return (
-    <div>
-      <dt className={`text-[26px] leading-tight font-extrabold ${tone === 'warn' ? 'text-amber-deep' : 'text-ink'}`}>{value}</dt>
-      <dd className="mt-0.5 text-sm text-ink-2">{label}</dd>
+    <div className="px-5 first:ps-0">
+      <dt className={`text-[34px] leading-none font-extrabold tracking-tight tabular-nums ${alert ? 'text-amber' : 'text-white'}`}>{value}</dt>
+      <dd className="mt-2 text-[14px] leading-snug text-white/70">{label}</dd>
     </div>
   );
 }
 
-function Legend({ color, text, faint, line }: { color: string; text: string; faint?: boolean; line?: boolean }) {
+function Legend({ color, text, faint, line, ring }: { color: string; text: string; faint?: boolean; line?: boolean; ring?: boolean }) {
   return (
-    <li className="flex items-center gap-2">
+    <li className="flex items-center gap-2.5">
       {line ? (
         <span className="h-0 w-4 border-t-2 border-dashed" style={{ borderColor: color }} />
       ) : (
-        <span className="h-3.5 w-3.5 rounded-full border border-ink" style={{ background: color, opacity: faint ? 0.4 : 1 }} />
+        <span className={`h-3.5 w-3.5 rounded-full ${ring ? 'border-2 border-ink-3' : ''}`} style={{ background: color, opacity: faint ? 0.3 : 1 }} />
       )}
       {text}
     </li>
@@ -259,72 +271,76 @@ function Today({ alerts, states, plan, monsoon }: { alerts: Alert[]; states: Rec
   };
 
   return (
-    <div className="grid gap-5">
-      <section className="rounded-2xl bg-white p-5">
-        <h2 className="text-lg font-bold text-ink">Act on today</h2>
+    <>
+      <Section title="Act on today">
         {alerts.length === 0 ? (
-          <p className="mt-3 flex items-center gap-2 text-ink-2">
-            <Check size={18} className="text-sign" /> Nothing needs attention.
+          <p className="flex items-center gap-2 text-[16px] text-ink-2">
+            <Check size={18} strokeWidth={3} className="text-sign" /> Nothing needs attention.
           </p>
         ) : (
-          <ul className="mt-3 divide-y divide-line">
+          <ul className="grid gap-2">
             {alerts.map((a, i) => {
               const { title, action } = alertText(a);
               const Icon = a.kind === 'fridge' ? Snowflake : TriangleAlert;
               const urgent = a.kind === 'fridge' || a.kind === 'reported_out';
               return (
-                <li key={i} className="flex gap-3 py-3">
-                  <span className={`mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full ${urgent ? 'bg-rescue-soft text-rescue-deep' : 'bg-amber-soft text-amber-deep'}`}>
+                <li key={i} className={`flex gap-3.5 rounded-xl px-4 py-3 ${urgent ? 'bg-rescue-soft' : 'bg-page'}`}>
+                  <span className={`mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full ${urgent ? 'bg-rescue text-white' : 'bg-amber-soft text-amber-deep'}`}>
                     <Icon size={16} />
                   </span>
-                  <div>
-                    <p className="font-bold text-ink">{title}</p>
-                    <p className="text-[15px] text-ink-2">{action}</p>
+                  <div className="min-w-0">
+                    <p className="text-[15.5px] font-bold text-ink">{title}</p>
+                    <p className="text-[14.5px] text-ink-2">{action}</p>
                   </div>
                 </li>
               );
             })}
           </ul>
         )}
-      </section>
+      </Section>
 
-      <section className="rounded-2xl bg-white p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-lg font-bold text-ink">Antivenom need and stock by tehsil</h2>
-          <button type="button" onClick={downloadCsv} className="flex h-10 items-center gap-2 rounded-lg border-2 border-line px-3 text-sm font-bold text-ink hover:bg-page">
+      <Section
+        title="Antivenom need and stock by tehsil"
+        aside={
+          <button type="button" onClick={downloadCsv} className="btn btn-quiet !min-h-10 !px-3.5 !text-[14px]">
             <Download size={16} /> Gap report (CSV)
           </button>
-        </div>
-        <div className="mt-3 overflow-x-auto">
-          <table className="w-full min-w-[560px] text-[15px]">
+        }
+      >
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[540px] text-[15px]">
             <thead>
-              <tr className="border-b border-line text-start text-sm text-ink-3">
-                <th className="py-2 text-start font-semibold">Tehsil</th>
-                <th className="py-2 text-start font-semibold">Vials needed a year</th>
-                <th className="px-2 py-2 text-end font-semibold">On the shelf</th>
-                <th className="px-2 py-2 text-end font-semibold">Smart plan</th>
+              <tr className="border-b border-line">
+                <th className={`${TH} text-start`}>Tehsil</th>
+                <th className={`${TH} text-start`}>Vials needed a year</th>
+                <th className={`${TH} px-2 text-end`}>On the shelf</th>
+                <th className={`${TH} ps-2 text-end`}>Smart plan</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.tehsil} className="border-b border-line last:border-0">
-                  <td className="py-2 font-semibold text-ink">{r.tehsil}</td>
-                  <td className="py-2">
-                    <div className="flex items-center gap-2">
-                      <div className="h-3 rounded-[3px] bg-none" style={{ width: `${Math.max(4, (r.need / maxNeed) * 60)}%` }} title={`${Math.round(r.need)} vials needed a year`} />
+                  <td className="py-2.5 font-bold text-ink">{r.tehsil}</td>
+                  <td className="py-2.5">
+                    <div className="flex items-center gap-2.5">
+                      <div className="h-2.5 rounded-full bg-none" style={{ width: `${Math.max(4, (r.need / maxNeed) * 62)}%` }} title={`${Math.round(r.need)} vials needed a year`} />
                       <span className="tabular-nums text-ink-2">{Math.round(r.need)}</span>
                     </div>
                   </td>
-                  <td className={`px-2 py-2 text-end font-bold tabular-nums ${r.have === 0 ? 'text-rescue-deep' : 'text-ink'}`}>{r.have}</td>
-                  <td className="px-2 py-2 text-end font-bold tabular-nums text-sign">{r.planned ?? ''}</td>
+                  <td className={`px-2 py-2.5 text-end font-extrabold tabular-nums ${r.have === 0 ? 'text-rescue-deep' : 'text-ink'}`}>{r.have}</td>
+                  <td className="py-2.5 ps-2 text-end font-extrabold tabular-nums text-sign">{r.planned ?? ''}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        <p className="mt-3 text-sm text-ink-3">Need is modelled from population, terrain and the last national snakebite count. It is not yet based on bite reports.</p>
-      </section>
-    </div>
+        <div className="mt-4">
+          <More label="Where the need figures come from">
+            Need is modelled from each area's population and terrain, scaled from the last official national snakebite count, assuming one bite in five needs antivenom. It is not yet based on bite reports; reports from the helper screen would replace it.
+          </More>
+        </div>
+      </Section>
+    </>
   );
 }
 
@@ -348,7 +364,7 @@ function Plan({
   const planned = useMemo(() => (plan ? evaluatePlacement(input, plan.courses) : null), [plan, input]);
   const [applied, setApplied] = useState(false);
 
-  if (!plan || !planned) return <p className="rounded-2xl bg-white p-5 text-ink-2">Solving the plan...</p>;
+  if (!plan || !planned) return <p className="px-6 py-10 text-center text-[16px] font-semibold text-ink-3">Solving the plan...</p>;
 
   const target = targetVials(plan.courses, totalAntivenom(states));
   const sites = input.sites
@@ -372,39 +388,130 @@ function Plan({
   const sitesUsed = Object.values(plan.courses).filter((c) => c > 0).length;
 
   return (
-    <div className="grid gap-5">
-      <section className="rounded-2xl bg-white p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-bold text-ink">Where each vial should sit</h2>
-            <p className="mt-1 flex flex-wrap items-center gap-2 text-[15px] text-ink-2">
-              <Pill tone={plan.solver === 'highs' ? 'ok' : 'warn'} icon={<FlaskConical size={14} />}>
-                {plan.solver === 'highs' ? `Solved exactly in ${Math.max(1, Math.round(plan.ms))} ms` : 'Solver unavailable: greedy plan'}
-              </Pill>
-              {Math.floor(input.totalVials / ASV_VIALS_PER_COURSE)} full courses across {sitesUsed} sites{monsoon ? ', planned for the monsoon' : ''}
-            </p>
-          </div>
-        </div>
-
-        <div className="mt-4 grid gap-4">
+    <>
+      <Section
+        title="Same vials, better placed"
+        aside={
+          <Pill tone={plan.solver === 'highs' ? 'ok' : 'warn'} icon={<FlaskConical size={14} />}>
+            {plan.solver === 'highs' ? `Solved exactly in ${Math.max(1, Math.round(plan.ms))} ms` : 'Solver unavailable: greedy plan'}
+          </Pill>
+        }
+      >
+        <div className="grid gap-5">
+          <OutcomeBar title="Today's placement" note="patients a year within an hour of antivenom" headline={fmt1(today.within60)} values={values(today)} format={(v) => fmt1(v)} />
+          <OutcomeBar title="Smart plan" note="patients a year within an hour of antivenom" headline={fmt1(planned.within60)} values={values(planned)} format={(v) => fmt1(v)} emphasis />
           <OutcomeLegend />
-          <OutcomeBar title="Today's placement" values={values(today)} format={(v) => fmt1(v)} note={`${fmt1(today.within60)} patients a year reached within the hour`} />
-          <OutcomeBar title="Smart plan" values={values(planned)} format={(v) => fmt1(v)} note={`${fmt1(planned.within60)} patients a year reached within the hour`} />
-          <p className="text-sm text-ink-3">
-            Expected snakebite patients a year who need antivenom, by how soon they could reach it. Both rows use the same stock and the same rule that no area takes more than its fair share.
-          </p>
+          <More label="How to read this">
+            Expected snakebite patients a year who need antivenom, by how soon they could reach it. Both rows use the same {input.totalVials} vials ({Math.floor(input.totalVials / ASV_VIALS_PER_COURSE)} full courses, placed across {sitesUsed} sites in the plan
+            {monsoon ? ', planned for the monsoon' : ''}) and the same rule that no area takes more than its fair share. The grey part is the supply gap: no placement can close it.
+          </More>
         </div>
-      </section>
+      </Section>
 
-      <section className="rounded-2xl bg-white p-5">
-        <h2 className="text-lg font-bold text-ink">Rules the plan never breaks</h2>
-        <ul className="mt-3 grid gap-2 text-[15px] text-ink">
+      <Section title="Moves that get there" aside={transfers.length > 0 ? <span className="text-[14.5px] font-semibold text-ink-3">{transfers.length} moves, {moved} vials</span> : undefined}>
+        {transfers.length === 0 ? (
+          <p className={`flex items-center gap-2.5 rounded-xl px-4 py-3 text-[15.5px] font-bold ${applied ? 'bg-sign-tint text-sign-deep' : 'bg-page text-ink-2'}`}>
+            <Check size={18} strokeWidth={3} />
+            {applied ? 'Moves applied. Families are now routed on the new stock.' : 'Stock already matches the plan.'}
+          </p>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                onApply();
+                setApplied(true);
+              }}
+              className="btn btn-lg btn-primary w-full"
+            >
+              <Play size={19} /> Apply these moves
+            </button>
+            <ul className="mt-3 divide-y divide-line">
+              {transfers.map((m) => (
+                <li key={`${m.from}-${m.to}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 text-[15px]">
+                  <Truck size={16} className="shrink-0 text-cold" />
+                  <span className="font-bold text-ink">{FACILITY_BY_ID[m.from].name}</span>
+                  <ArrowRight size={16} className="shrink-0 text-ink-3" />
+                  <span className="font-bold text-ink">{FACILITY_BY_ID[m.to].name}</span>
+                  <span className="ms-auto flex items-center gap-3">
+                    {m.reason !== 'rebalance' && <Pill tone="bad">{m.reason === 'fridge' ? 'Fridge not working' : 'No doctor at night'}</Pill>}
+                    <span className="text-[14px] text-ink-3">{m.min} min by road</span>
+                    <span className="min-w-[72px] text-end font-extrabold tabular-nums text-ink">
+                      {m.vials} vial{m.vials === 1 ? '' : 's'}
+                    </span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </Section>
+
+      <Section title="Each site's share, and why">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[620px] text-[15px]">
+            <thead>
+              <tr className="border-b border-line">
+                <th className={`${TH} text-start`}>Site</th>
+                <th className={`${TH} px-2 text-end`}>Now</th>
+                <th className={`${TH} px-2 text-end`}>Plan</th>
+                <th className={`${TH} ps-4 text-start`}>Why</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sites.map((r) => {
+                const diff = r.plan - r.now;
+                const top = r.served ? [...r.served.zones].sort((a, b) => b.patients - a.patients).slice(0, 3).map((z) => ZONE_BY_ID[z.id].name) : [];
+                return (
+                  <tr key={r.site.id} className="border-b border-line align-top last:border-0">
+                    <td className="py-3">
+                      <span className="font-bold text-ink">{r.f.name}</span>
+                      <span className="block text-[13.5px] text-ink-3">{r.f.tehsil}</span>
+                    </td>
+                    <td className="px-2 py-3 text-end tabular-nums text-ink-3">{r.now}</td>
+                    <td className="px-2 py-3 text-end">
+                      <span className="text-[17px] font-extrabold tabular-nums text-ink">{r.plan}</span>
+                      {diff !== 0 && <span className={`block text-[13.5px] font-bold tabular-nums ${diff > 0 ? 'text-sign' : 'text-ink-3'}`}>{diff > 0 ? `+${diff}` : diff}</span>}
+                    </td>
+                    <td className="py-3 ps-4 text-[14.5px] leading-relaxed text-ink-2">
+                      {r.served ? (
+                        <>
+                          Serves {top.join(', ')}
+                          {r.served.zones.length > 3 ? ` and ${r.served.zones.length - 3} more` : ''}: about {patientsText(r.served.patients)} a year, {Math.round(r.served.avgMin)} min away on average.
+                        </>
+                      ) : (
+                        'Holds no stock in the plan.'
+                      )}
+                      {floorOnly.includes(r.site.id) && <span className="block font-bold text-cold">Kept by the "no tehsil left with nothing" rule.</span>}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        {excludedWithStock.length > 0 && (
+          <p className="mt-4 rounded-xl bg-page px-4 py-3 text-[14.5px] text-ink-2">
+            Cannot give antivenom safely, so their stock moves out:{' '}
+            {excludedWithStock.map((s, i) => (
+              <span key={s.id}>
+                {i > 0 && '; '}
+                <strong className="text-ink">{FACILITY_BY_ID[s.id].name}</strong> ({EXCLUDED_TEXT[s.excluded!]})
+              </span>
+            ))}
+            .
+          </p>
+        )}
+      </Section>
+
+      <Section title="Rules the plan never breaks">
+        <ul className="grid gap-2.5 text-[15.5px] text-ink">
           <Rule icon={<Stethoscope size={16} />}>Antivenom only where a doctor is on duty day and night and the fridge works.</Rule>
           <Rule icon={<Check size={16} strokeWidth={3} />}>Whole courses of {ASV_VIALS_PER_COURSE} vials only. Stray vials wait at the largest store.</Rule>
           <Rule icon={<Scale size={16} />}>No area is planned more than {FAIR_SHARE_SLACK} times its fair share of a short supply.</Rule>
         </ul>
-        <div className="mt-3">
-          <Toggle label="No tehsil left with nothing" checked={floor} onChange={setFloor} onText="On: every tehsil that can store antivenom gets at least one course" offText="Off: stock goes wherever it reaches the most patients" />
+        <div className="mt-4">
+          <Toggle icon={<Scale size={20} />} label="No tehsil left with nothing" checked={floor} onChange={setFloor} onText="On: every tehsil that can store antivenom gets a course" offText="Off: stock goes wherever it reaches the most patients" />
         </div>
         {plan.floorApplied && freePlan && (
           <p className="mt-3 text-[15px] text-ink-2">
@@ -416,123 +523,21 @@ function Plan({
                   : `Keeping it costs ${fmt1(freePlan.value - plan.value)} of ${fmt1(freePlan.value)} time-weighted patients a year.`}
               </>
             ) : (
-              'With this stock, the rule costs nothing: every tehsil earns a course on its own demand.'
+              'With this stock the rule costs nothing: every tehsil earns a course on its own demand.'
             )}
           </p>
         )}
         {noStore.length > 0 && (
-          <p className="mt-3 flex items-start gap-2 rounded-lg bg-rescue-soft px-3 py-2 text-[15px] font-semibold text-rescue-deep">
+          <p className="mt-3 flex items-start gap-2.5 rounded-xl bg-rescue-soft px-4 py-3 text-[15px] font-semibold text-rescue-deep">
             <Snowflake size={18} className="mt-0.5 shrink-0" />
             {noStore.join(', ')}: no site can hold antivenom right now. Fix the fridge and this tehsil gets its share back.
           </p>
         )}
-      </section>
-
-      <section className="rounded-2xl bg-white p-5">
-        <h2 className="text-lg font-bold text-ink">Each site's share, and why</h2>
-        <div className="mt-3 overflow-x-auto">
-          <table className="w-full min-w-[640px] text-[15px]">
-            <thead>
-              <tr className="border-b border-line text-sm text-ink-3">
-                <th className="py-2 text-start font-semibold">Site</th>
-                <th className="px-2 py-2 text-end font-semibold">Now</th>
-                <th className="px-2 py-2 text-end font-semibold">Plan</th>
-                <th className="py-2 ps-4 text-start font-semibold">Why</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sites.map((r) => {
-                const diff = r.plan - r.now;
-                const top = r.served ? [...r.served.zones].sort((a, b) => b.patients - a.patients).slice(0, 3).map((z) => ZONE_BY_ID[z.id].name) : [];
-                return (
-                  <tr key={r.site.id} className="border-b border-line align-top last:border-0">
-                    <td className="py-2.5">
-                      <span className="font-bold text-ink">{r.f.name}</span>
-                      <span className="block text-sm text-ink-3">{r.f.tehsil}</span>
-                    </td>
-                    <td className="px-2 py-2.5 text-end tabular-nums text-ink-2">{r.now}</td>
-                    <td className="px-2 py-2.5 text-end">
-                      <span className="font-extrabold tabular-nums text-ink">{r.plan}</span>
-                      {diff !== 0 && <span className={`block text-sm font-bold tabular-nums ${diff > 0 ? 'text-sign' : 'text-ink-3'}`}>{diff > 0 ? `+${diff}` : diff}</span>}
-                    </td>
-                    <td className="py-2.5 ps-4 text-ink-2">
-                      {r.served ? (
-                        <>
-                          Serves {top.join(', ')}
-                          {r.served.zones.length > 3 ? ` and ${r.served.zones.length - 3} more` : ''}: about {patientsText(r.served.patients)} a year, {Math.round(r.served.avgMin)} min away on average.
-                        </>
-                      ) : (
-                        'Holds no stock in the plan.'
-                      )}
-                      {floorOnly.includes(r.site.id) && <span className="block font-semibold text-cold">Kept by the "no tehsil left with nothing" rule.</span>}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-        {excludedWithStock.length > 0 && (
-          <p className="mt-3 text-[15px] text-ink-2">
-            Cannot give antivenom safely, so their stock moves out:{' '}
-            {excludedWithStock.map((s, i) => (
-              <span key={s.id}>
-                {i > 0 && '; '}
-                <strong className="text-ink">{FACILITY_BY_ID[s.id].name}</strong> ({EXCLUDED_TEXT[s.excluded!]})
-              </span>
-            ))}
-            .
-          </p>
-        )}
-      </section>
-
-      <section className="rounded-2xl bg-white p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-bold text-ink">Moves that get there</h2>
-            <p className="text-[15px] text-ink-2">{transfers.length === 0 ? 'Stock already matches the plan.' : `${transfers.length} moves, ${moved} vials in total.`}</p>
-          </div>
-          {transfers.length > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                onApply();
-                setApplied(true);
-              }}
-              className="flex h-12 items-center gap-2 rounded-xl bg-sign px-5 font-bold text-white active:bg-sign-deep"
-            >
-              <Play size={18} /> Apply these moves
-            </button>
-          )}
-        </div>
-        {applied && transfers.length === 0 && (
-          <p className="mt-3 flex items-center gap-2 rounded-lg bg-sign-soft px-3 py-2 font-semibold text-sign-deep">
-            <Check size={18} strokeWidth={3} /> Moves applied. Patients are now being routed on the new stock.
-          </p>
-        )}
-        {transfers.length > 0 && (
-          <ul className="mt-3 divide-y divide-line">
-            {transfers.map((m) => (
-              <li key={`${m.from}-${m.to}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 text-[15px]">
-                <Truck size={16} className="shrink-0 text-cold" />
-                <span className="font-semibold text-ink">{FACILITY_BY_ID[m.from].name}</span>
-                <ArrowRight size={16} className="shrink-0 text-ink-3" />
-                <span className="font-semibold text-ink">{FACILITY_BY_ID[m.to].name}</span>
-                <span className="ms-auto flex items-center gap-3">
-                  {m.reason !== 'rebalance' && <Pill tone="bad">{m.reason === 'fridge' ? 'Fridge not working' : 'No doctor at night'}</Pill>}
-                  <span className="text-ink-3">{m.min} min by road</span>
-                  <span className="min-w-20 text-end font-extrabold tabular-nums text-ink">{m.vials} vial{m.vials === 1 ? '' : 's'}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      </Section>
 
       {gaps.length > 0 && (
-        <section className="rounded-2xl bg-white p-5">
-          <h2 className="text-lg font-bold text-ink">What stock alone cannot fix</h2>
-          <p className="mt-1 text-[15px] text-ink-2">These areas are more than an hour from any hospital allowed to hold antivenom. They need a doctor on duty at night closer by.</p>
+        <Section title="What stock alone cannot fix">
+          <p className="text-[15px] text-ink-2">These areas are more than an hour from any hospital allowed to hold antivenom. They need a doctor on duty at night closer by.</p>
           <ul className="mt-3 flex flex-wrap gap-2">
             {gaps.map((g) => (
               <li key={g.zone.id}>
@@ -542,13 +547,13 @@ function Plan({
               </li>
             ))}
           </ul>
-        </section>
+        </Section>
       )}
-    </div>
+    </>
   );
 }
 
-function Rule({ icon, children }: { icon: React.ReactNode; children: React.ReactNode }) {
+function Rule({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   return (
     <li className="flex items-start gap-3">
       <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full bg-sign-soft text-sign">{icon}</span>
@@ -560,20 +565,19 @@ function Rule({ icon, children }: { icon: React.ReactNode; children: React.React
 /* ----------------------------------------------------------------- stock */
 
 function Stock({ states, now, input }: { states: Record<string, FacilityState>; now: number; input: PlanInput }) {
-  const num = (n: number) => <span className={`font-bold tabular-nums ${n === 0 ? 'text-none' : 'text-ink'}`}>{n}</span>;
+  const num = (n: number) => <span className={`text-[16px] font-extrabold tabular-nums ${n === 0 ? 'text-none' : 'text-ink'}`}>{n}</span>;
   return (
-    <section className="rounded-2xl bg-white p-5">
-      <h2 className="text-lg font-bold text-ink">Every vial, at every facility</h2>
-      <div className="mt-3 overflow-x-auto">
-        <table className="w-full min-w-[700px] text-[15px]">
+    <Section title="Every vial, at every facility">
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[680px] text-[15px]">
           <thead>
-            <tr className="border-b border-line text-sm text-ink-3">
-              <th className="py-2 text-start font-semibold">Facility</th>
-              <th className="px-2 py-2 text-end font-semibold">Antivenom</th>
-              <th className="px-2 py-2 text-end font-semibold">Vaccine</th>
-              <th className="px-2 py-2 text-end font-semibold">Antibody</th>
-              <th className="py-2 ps-4 text-start font-semibold">Status</th>
-              <th className="py-2 text-end font-semibold">Updated</th>
+            <tr className="border-b border-line">
+              <th className={`${TH} text-start`}>Facility</th>
+              <th className={`${TH} px-2 text-end`}>Antivenom</th>
+              <th className={`${TH} px-2 text-end`}>Vaccine</th>
+              <th className={`${TH} px-2 text-end`}>Antibody</th>
+              <th className={`${TH} ps-4 text-start`}>Status</th>
+              <th className={`${TH} text-end`}>Updated</th>
             </tr>
           </thead>
           <tbody>
@@ -581,29 +585,28 @@ function Stock({ states, now, input }: { states: Record<string, FacilityState>; 
               const s = states[f.id];
               const age = dataAgeHours(s, now);
               const site = input.sites.find((x) => x.id === f.id)!;
+              const under = site.eligible && s.stock.asv > 0 && s.stock.asv < ASV_VIALS_PER_COURSE;
               return (
-                <tr key={f.id} className="border-b border-line last:border-0">
-                  <td className="py-2">
-                    <a href={`#/facility?id=${f.id}`} className="font-bold text-ink underline decoration-line underline-offset-4 hover:decoration-ink">
+                <tr key={f.id} className="border-b border-line last:border-0 hover:bg-page">
+                  <td className="py-2.5">
+                    <a href={`#/facility?id=${f.id}`} className="font-bold text-ink underline decoration-line underline-offset-4 hover:decoration-sign">
                       {f.name}
                     </a>
-                    <span className="block text-sm text-ink-3">{f.tehsil}</span>
+                    <span className="block text-[13.5px] text-ink-3">{f.tehsil}</span>
                   </td>
-                  <td className="px-2 py-2 text-end">{num(s.stock.asv)}</td>
-                  <td className="px-2 py-2 text-end">{num(s.stock.arv)}</td>
-                  <td className="px-2 py-2 text-end">{num(s.stock.rig)}</td>
-                  <td className="py-2 ps-4">
+                  <td className="px-2 py-2.5 text-end">{num(s.stock.asv)}</td>
+                  <td className="px-2 py-2.5 text-end">{num(s.stock.arv)}</td>
+                  <td className="px-2 py-2.5 text-end">{num(s.stock.rig)}</td>
+                  <td className="py-2.5 ps-4">
                     <div className="flex flex-wrap gap-1.5">
                       {!s.fridgeOk && <Pill tone="bad" icon={<Snowflake size={13} />}>Fridge down</Pill>}
                       {f.doctor === 'day' && <Pill tone="warn" icon={<Stethoscope size={13} />}>Day only</Pill>}
-                      {site.eligible && s.stock.asv > 0 && s.stock.asv < ASV_VIALS_PER_COURSE && <Pill tone="warn">Under one course</Pill>}
+                      {under && <Pill tone="warn">Under one course</Pill>}
                       {f.sector === 'private' && <Pill tone="mute">Private</Pill>}
-                      {s.fridgeOk && f.doctor === '24h' && f.sector === 'public' && !(s.stock.asv > 0 && s.stock.asv < ASV_VIALS_PER_COURSE) && (
-                        <Pill tone="ok" icon={<Check size={13} strokeWidth={3} />}>Ready</Pill>
-                      )}
+                      {s.fridgeOk && f.doctor === '24h' && f.sector === 'public' && !under && <Pill tone="ok" icon={<Check size={13} strokeWidth={3} />}>Ready</Pill>}
                     </div>
                   </td>
-                  <td className={`py-2 text-end text-sm whitespace-nowrap ${age > 48 ? 'font-bold text-rescue-deep' : age > 24 ? 'font-semibold text-amber-deep' : 'text-ink-2'}`}>
+                  <td className={`py-2.5 text-end text-[14px] whitespace-nowrap ${age > 48 ? 'font-bold text-rescue-deep' : age > 24 ? 'font-bold text-amber-deep' : 'text-ink-2'}`}>
                     {formatAge(age, 'en')} ago
                   </td>
                 </tr>
@@ -612,7 +615,7 @@ function Stock({ states, now, input }: { states: Record<string, FacilityState>; 
           </tbody>
         </table>
       </div>
-    </section>
+    </Section>
   );
 }
 
@@ -652,87 +655,84 @@ function Evidence({ states, monsoon }: { states: Record<string, FacilityState>; 
   const note = (o: SimOutcome) => `${o.wastedTrips.toFixed(1)} wasted trips per patient${o.medianMin != null ? `, ${Math.round(o.medianMin)} min median to antivenom` : ''}`;
 
   return (
-    <div className="grid gap-5">
-      <section className="rounded-2xl bg-white p-5">
-        <h2 className="text-lg font-bold text-ink">A simulated year of snakebites, with and without BiteLine</h2>
-        <p className="mt-1 text-[15px] text-ink-2">
-          250 simulated years. Patients appear at random in proportion to modelled risk. Without BiteLine a family tries the nearest facility, then the next, up to four. With it they go straight to the nearest site that still has a course.
-        </p>
-
-        <label className="mt-4 block">
-          <span className="flex items-baseline justify-between text-[15px] font-bold text-ink">
+    <>
+      <Section title="A simulated year of snakebites, with and without BiteLine">
+        <label className="block rounded-xl bg-page px-4 py-3">
+          <span className="flex items-baseline justify-between gap-3 text-[15px] font-bold text-ink">
             Antivenom supply
-            <span className="tabular-nums">
-              {supply === 1 ? "today's" : `${supply}×  today's`} ({Math.round(totalAntivenom(states) * supply)} vials)
+            <span className="tabular-nums text-sign">
+              {supply === 1 ? "today's" : `${supply} times today's`}: {Math.round(totalAntivenom(states) * supply)} vials
             </span>
           </span>
-          <input type="range" min={0.5} max={4} step={0.5} value={supply} onChange={(e) => setSupply(Number(e.target.value))} className="mt-2 w-full accent-[#0a5c3a]" />
+          <input type="range" min={0.5} max={4} step={0.5} value={supply} onChange={(e) => setSupply(Number(e.target.value))} className="mt-2 w-full" aria-label="Antivenom supply as a multiple of today's" />
         </label>
 
         {sim ? (
-          <div className={`mt-4 grid gap-4 transition-opacity ${running ? 'opacity-50' : ''}`}>
+          <div className={`mt-5 grid gap-5 transition-opacity ${running ? 'opacity-50' : ''}`}>
+            <OutcomeBar title="Today: no information" note={note(sim.today)} headline={pct(sim.today.within60)} values={row(sim.today)} format={pct} />
+            <OutcomeBar title="BiteLine routing, today's placement" note={note(sim.routingOnly)} headline={pct(sim.routingOnly.within60)} values={row(sim.routingOnly)} format={pct} />
+            <OutcomeBar title="BiteLine routing and smart placement" note={note(sim.routingAndPlan)} headline={pct(sim.routingAndPlan.within60)} values={row(sim.routingAndPlan)} format={pct} emphasis />
             <OutcomeLegend />
-            <OutcomeBar title="Today: no information" values={row(sim.today)} format={pct} note={note(sim.today)} />
-            <OutcomeBar title="BiteLine routing, today's placement" values={row(sim.routingOnly)} format={pct} note={note(sim.routingOnly)} />
-            <OutcomeBar title="BiteLine routing and smart placement" values={row(sim.routingAndPlan)} format={pct} note={note(sim.routingAndPlan)} />
-            <p className="rounded-xl bg-sign-soft px-4 py-3 text-[15px] font-semibold text-sign-deep">
-              Treated within the hour: {pct(sim.today.within60)} today, {pct(sim.routingOnly.within60)} with routing, {pct(sim.routingAndPlan.within60)} with routing and the plan. Patients who went without although a course existed for them:{' '}
-              {pct(Math.max(0, sim.today.untreated - sim.routingOnly.untreated))} of patients today, none with BiteLine.
+            <p className="rounded-xl bg-sign-tint px-4 py-3 text-[15px] leading-relaxed font-semibold text-sign-deep ring-1 ring-sign-soft ring-inset">
+              Treated within the hour rises from {pct(sim.today.within60)} to {pct(sim.routingAndPlan.within60)}. Today, {pct(Math.max(0, sim.today.untreated - sim.routingOnly.untreated))} of patients go without although a course existed for them; with BiteLine, none do.
             </p>
           </div>
         ) : (
-          <p className="mt-4 text-ink-2">Running the simulation...</p>
+          <p className="mt-5 text-[16px] font-semibold text-ink-3">Running the simulation...</p>
         )}
-        <p className="mt-3 text-sm text-ink-3">Simulations are estimates, not proof. Demand is modelled; stock is demo data; each site's allotment is used first come, first served.</p>
-      </section>
+        <div className="mt-4">
+          <More label="How the simulation works, and its limits">
+            250 simulated years. Patients appear at random in proportion to modelled risk. Without BiteLine a family tries the nearest facility, then the next, up to four. With it they go straight to the nearest site that still has a course. Each site's yearly allotment is used first come, first served. Stock is demo data and demand is modelled, so these are estimates, not proof.
+          </More>
+        </div>
+      </Section>
 
-      <section className="rounded-2xl bg-white p-5">
-        <h2 className="text-lg font-bold text-ink">Why rabies vaccine belongs at busy centres</h2>
-        <p className="mt-1 text-[15px] text-ink-2">
+      <Section title="Why rabies vaccine belongs at busy centres">
+        <p className="text-[15.5px] leading-relaxed text-ink-2">
           One opened vial serves up to four visits, then must be thrown away the same day. A quiet clinic opens a vial for almost every visit; a busy centre shares them.
         </p>
-        <div className="mt-3 grid gap-5 lg:grid-cols-2">
+        <div className="mt-4 grid gap-6 lg:grid-cols-2">
           <table className="w-full text-[15px]">
             <thead>
-              <tr className="border-b border-line text-sm text-ink-3">
-                <th className="py-2 text-start font-semibold">Visits a day at one centre</th>
-                <th className="py-2 text-end font-semibold">Vials per patient</th>
+              <tr className="border-b border-line">
+                <th className={`${TH} text-start`}>Visits a day at one centre</th>
+                <th className={`${TH} text-end`}>Vials per patient</th>
               </tr>
             </thead>
             <tbody>
               {[0.3, 1, 3, 10, 30].map((v) => (
                 <tr key={v} className="border-b border-line last:border-0">
-                  <td className="py-2 text-ink">{v < 1 ? 'One every three days' : v}</td>
-                  <td className="py-2 text-end font-bold tabular-nums text-ink">{vialsPerPatient(v).toFixed(1)}</td>
+                  <td className="py-2.5 text-ink">{v < 1 ? 'One every three days' : v}</td>
+                  <td className="py-2.5 text-end text-[16px] font-extrabold tabular-nums text-ink">{vialsPerPatient(v).toFixed(1)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
           <table className="w-full text-[15px]">
             <thead>
-              <tr className="border-b border-line text-sm text-ink-3">
-                <th className="py-2 text-start font-semibold">Centres giving vaccine in the region</th>
-                <th className="px-2 py-2 text-end font-semibold">Vials a year</th>
-                <th className="py-2 text-end font-semibold">Average trip</th>
+              <tr className="border-b border-line">
+                <th className={`${TH} text-start`}>Centres giving vaccine</th>
+                <th className={`${TH} px-2 text-end`}>Vials a year</th>
+                <th className={`${TH} text-end`}>Average trip</th>
               </tr>
             </thead>
             <tbody>
               {hub.map((r) => (
                 <tr key={r.centres} className="border-b border-line last:border-0">
-                  <td className="py-2 text-ink">{r.centres === hub[0].centres ? `All ${r.centres} public facilities` : `${r.centres} largest`}</td>
-                  <td className="px-2 py-2 text-end font-bold tabular-nums text-ink">{r.vialsPerYear.toLocaleString()}</td>
-                  <td className="py-2 text-end tabular-nums text-ink-2">{Math.round(r.avgTravelMin)} min</td>
+                  <td className="py-2.5 text-ink">{r.centres === hub[0].centres ? `All ${r.centres} public facilities` : `${r.centres} largest`}</td>
+                  <td className="px-2 py-2.5 text-end text-[16px] font-extrabold tabular-nums text-ink">{r.vialsPerYear.toLocaleString()}</td>
+                  <td className="py-2.5 text-end tabular-nums text-ink-2">{Math.round(r.avgTravelMin)} min</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        <p className="mt-3 text-[15px] text-ink-2">
+        <p className="mt-4 rounded-xl bg-page px-4 py-3 text-[15px] leading-relaxed text-ink-2">
           The honest reading: at this region's volume most centres are already busy, so closing small sites saves about{' '}
           <strong className="text-ink">{Math.round((1 - hub[2].vialsPerYear / hub[0].vialsPerYear) * 100)}%</strong> of vials while trips get{' '}
           <strong className="text-ink">{Math.round(hub[2].avgTravelMin - hub[0].avgTravelMin)} minutes</strong> longer. The waste is at the quietest clinics, and that is where referral to a hub pays.
         </p>
-      </section>
-    </div>
+      </Section>
+    </>
   );
 }

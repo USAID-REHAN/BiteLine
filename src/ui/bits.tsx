@@ -1,23 +1,23 @@
-import { Minus, Plus } from 'lucide-react';
+import { Info, Minus, Plus } from 'lucide-react';
 import type { ReactNode, SVGProps } from 'react';
 
 export function BrandMark({ size = 30 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
-      <rect width="64" height="64" rx="14" fill="#0a5c3a" />
-      <rect x="5" y="5" width="54" height="54" rx="10" fill="none" stroke="#fff" strokeWidth="2.5" />
-      <circle cx="18" cy="44" r="5" fill="#f5b301" />
+    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true" className="shrink-0">
+      <rect width="64" height="64" rx="15" fill="#0a5c3a" />
+      <rect x="5.5" y="5.5" width="53" height="53" rx="10.5" fill="none" stroke="#fff" strokeWidth="2.5" />
+      <circle cx="18" cy="44" r="5" fill="#f2b705" />
       <path d="M18 44 C 18 26, 34 34, 34 22" fill="none" stroke="#fff" strokeWidth="4" strokeLinecap="round" strokeDasharray="1 8" />
       <path d="M46 14v16M38 22h16" stroke="#fff" strokeWidth="5" strokeLinecap="round" />
     </svg>
   );
 }
 
-export function Wordmark({ className = '' }: { className?: string }) {
+export function Wordmark({ light = false, size = 30 }: { light?: boolean; size?: number }) {
   return (
-    <span className={`latin inline-flex items-center gap-2 font-extrabold tracking-tight text-ink ${className}`}>
-      <BrandMark />
-      <span className="text-xl">BiteLine</span>
+    <span className={`latin inline-flex items-center gap-2.5 font-extrabold tracking-tight ${light ? 'text-white' : 'text-ink'}`}>
+      <BrandMark size={size} />
+      <span className="text-[21px]">BiteLine</span>
     </span>
   );
 }
@@ -38,7 +38,7 @@ const TONES = {
   warn: 'bg-amber-soft text-amber-deep',
   bad: 'bg-rescue-soft text-rescue-deep',
   cold: 'bg-cold-soft text-cold',
-  mute: 'bg-page text-ink-2',
+  mute: 'bg-page text-ink-2 ring-1 ring-line ring-inset',
 } as const;
 
 export type Tone = keyof typeof TONES;
@@ -46,46 +46,64 @@ export type Tone = keyof typeof TONES;
 /** Status is never colour alone: every pill carries an icon or words. */
 export function Pill({ tone, icon, children }: { tone: Tone; icon?: ReactNode; children: ReactNode }) {
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[13px] font-semibold whitespace-nowrap ${TONES[tone]}`}>
+    <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[13px] leading-none font-semibold whitespace-nowrap ${TONES[tone]}`}>
       {icon}
       {children}
     </span>
   );
 }
 
+/** Says, on every screen, that the stock shown is not live data. Calm, but always there. */
+export function DemoBadge({ children = 'Demo data', dark = false }: { children?: ReactNode; dark?: boolean }) {
+  return (
+    <span
+      title="Stock levels, phone numbers and private hospital names are simulated."
+      className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-[13px] leading-none font-bold whitespace-nowrap ${
+        dark ? 'bg-white/10 text-white ring-1 ring-white/25 ring-inset' : 'bg-amber-soft text-amber-deep'
+      }`}
+    >
+      <span className="h-2 w-2 rounded-full bg-amber" />
+      {children}
+    </span>
+  );
+}
+
+/** A switch as a whole tile: the state is written out, never left to colour. */
 export function Toggle({
-  checked, onChange, label, onText, offText, tone = 'ok',
+  checked, onChange, label, onText, offText, icon,
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
   label: string;
   onText: string;
   offText: string;
-  tone?: 'ok' | 'cold';
+  icon?: ReactNode;
 }) {
-  const on = tone === 'cold' ? 'bg-cold' : 'bg-sign';
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
       onClick={() => onChange(!checked)}
-      className="flex w-full items-center justify-between gap-4 rounded-xl border border-line bg-white px-4 py-3 text-start"
+      className={`flex w-full items-center gap-3 rounded-2xl border-[1.5px] px-4 py-3.5 text-start transition-colors ${
+        checked ? 'border-line bg-white hover:border-ink-3' : 'border-rescue bg-rescue-soft'
+      }`}
     >
-      <span>
-        <span className="block text-[15px] font-semibold text-ink">{label}</span>
+      {icon && <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-full ${checked ? 'bg-sign-soft text-sign' : 'bg-white text-rescue-deep'}`}>{icon}</span>}
+      <span className="min-w-0 flex-1">
+        <span className="block text-[15px] font-bold text-ink">{label}</span>
         <span className={`block text-sm font-semibold ${checked ? 'text-sign' : 'text-rescue-deep'}`}>{checked ? onText : offText}</span>
       </span>
-      <span className={`relative h-8 w-14 shrink-0 rounded-full transition-colors ${checked ? on : 'bg-rescue'}`}>
-        <span className={`absolute top-1 h-6 w-6 rounded-full bg-white transition-all ${checked ? 'left-7' : 'left-1'}`} />
+      <span className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${checked ? 'bg-sign' : 'bg-rescue'}`}>
+        <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition-all ${checked ? 'left-6' : 'left-1'}`} />
       </span>
     </button>
   );
 }
 
-/** One medicine, one row: big plus and minus for a thumb at a pharmacy counter. */
+/** One medicine, one tile: a count you can read across a room and buttons for a thumb. */
 export function Stepper({
-  value, onStep, label, hint, step = 1, bigStep, flashKey,
+  value, onStep, label, hint, step = 1, bigStep, flashKey, tone = 'ok',
 }: {
   value: number;
   onStep: (delta: number) => void;
@@ -95,51 +113,66 @@ export function Stepper({
   /** Optional second pair of buttons for a larger jump, such as a whole course of 10 vials. */
   bigStep?: number;
   flashKey?: string | number;
+  tone?: 'ok' | 'warn' | 'empty';
 }) {
-  const small = 'h-12 w-12 rounded-xl border border-line text-sm font-bold text-ink-2 active:bg-page disabled:text-none';
+  const round = 'grid h-12 w-12 shrink-0 place-items-center rounded-full transition-colors';
+  const jump = 'h-9 rounded-full border border-line px-3 text-[13px] font-bold text-ink-2 hover:border-ink-3 hover:bg-page disabled:text-none disabled:hover:border-line';
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-xl border border-line bg-white px-4 py-3">
-      <div className="min-w-40">
-        <span className="block text-[16px] font-bold text-ink">{label}</span>
-        {hint && <span className="block text-sm text-ink-3">{hint}</span>}
+    <div className="panel flex flex-col p-5">
+      <div className="flex items-start justify-between gap-3">
+        <span className="text-[16px] font-bold text-ink">{label}</span>
+        <span className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${tone === 'ok' ? 'bg-sign-mid' : tone === 'warn' ? 'bg-amber' : 'bg-rescue'}`} aria-hidden="true" />
       </div>
-      <div className="flex items-center gap-2">
-        {bigStep && (
-          <button type="button" onClick={() => onStep(-bigStep)} disabled={value <= 0} aria-label={`Remove ${bigStep} from ${label}`} className={small}>
-            −{bigStep}
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() => onStep(-step)}
-          disabled={value <= 0}
-          aria-label={`Remove ${step} from ${label}`}
-          className="grid h-12 w-12 place-items-center rounded-xl border-2 border-ink bg-white text-ink active:bg-page disabled:border-line disabled:text-none"
-        >
-          <Minus size={24} strokeWidth={3} />
+      <div className="mt-3 flex items-center justify-between gap-2">
+        <button type="button" onClick={() => onStep(-step)} disabled={value <= 0} aria-label={`Remove ${step} from ${label}`} className={`${round} border-[1.5px] border-ink bg-white text-ink hover:bg-page disabled:border-line disabled:text-none`}>
+          <Minus size={22} strokeWidth={3} />
         </button>
-        <span key={flashKey} className="flash min-w-20 rounded-lg px-1 text-center text-[40px] leading-none font-extrabold tabular-nums text-ink">
+        <span key={flashKey} className="flash min-w-0 flex-1 rounded-xl text-center text-[48px] leading-none font-extrabold tracking-tight tabular-nums text-ink">
           {value}
         </span>
-        <button
-          type="button"
-          onClick={() => onStep(step)}
-          aria-label={`Add ${step} to ${label}`}
-          className="grid h-12 w-12 place-items-center rounded-xl bg-ink text-white active:bg-ink-2"
-        >
-          <Plus size={24} strokeWidth={3} />
+        <button type="button" onClick={() => onStep(step)} aria-label={`Add ${step} to ${label}`} className={`${round} bg-ink text-white hover:bg-ink-2`}>
+          <Plus size={22} strokeWidth={3} />
         </button>
-        {bigStep && (
-          <button type="button" onClick={() => onStep(bigStep)} aria-label={`Add ${bigStep} to ${label}`} className={small}>
+      </div>
+      <div className="mt-3 flex min-h-9 items-center justify-between gap-2">
+        {bigStep ? (
+          <button type="button" onClick={() => onStep(-bigStep)} disabled={value <= 0} className={jump}>
+            −{bigStep}
+          </button>
+        ) : (
+          <span />
+        )}
+        <span className={`text-center text-sm font-semibold ${tone === 'ok' ? 'text-ink-3' : tone === 'warn' ? 'text-amber-deep' : 'text-rescue-deep'}`}>{hint}</span>
+        {bigStep ? (
+          <button type="button" onClick={() => onStep(bigStep)} className={jump}>
             +{bigStep}
           </button>
+        ) : (
+          <span />
         )}
       </div>
     </div>
   );
 }
 
-/** The amber strip that says, on every screen, that nothing here is live data. */
-export function DemoStrip({ children }: { children: ReactNode }) {
-  return <div className="bg-amber px-4 py-1 text-center text-[13px] font-semibold text-ink">{children}</div>;
+/** Methodology on demand, so screens stay short for people who just need the answer. */
+export function More({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <details className="more">
+      <summary>
+        <Info size={15} />
+        {label}
+      </summary>
+      <div className="text-[14.5px] leading-relaxed text-ink-2">{children}</div>
+    </details>
+  );
+}
+
+/** A phone, for showing the helper view on wide screens. */
+export function PhoneFrame({ src, title, height = 760 }: { src: string; title: string; height?: number }) {
+  return (
+    <div className="relative mx-auto w-full max-w-[400px] rounded-[46px] bg-[#0b1410] p-[10px] shadow-[var(--shadow-lift)] ring-1 ring-white/10">
+      <iframe title={title} src={src} className="block w-full rounded-[36px] bg-white" style={{ height }} />
+    </div>
+  );
 }

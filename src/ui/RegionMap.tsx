@@ -10,6 +10,9 @@ export interface MapDot extends LatLng {
   radius?: number;
   /** Outline colour; defaults to white. */
   ring?: string;
+  ringWidth?: number;
+  ringOpacity?: number;
+  /** Fill opacity. */
   opacity?: number;
   permanent?: boolean;
   onClick?: () => void;
@@ -25,7 +28,7 @@ export interface MapLine {
   animate?: boolean;
 }
 
-function Fit({ points, fitKey }: { points: LatLng[]; fitKey: string }) {
+function Fit({ points, fitKey, maxZoom }: { points: LatLng[]; fitKey: string; maxZoom: number }) {
   const map = useMap();
   useEffect(() => {
     // The container may have been sized after Leaflet measured it (tabs, frames).
@@ -33,7 +36,7 @@ function Fit({ points, fitKey }: { points: LatLng[]; fitKey: string }) {
       map.invalidateSize();
       if (points.length === 1) map.setView([points[0].lat, points[0].lng], 12);
       else if (points.length > 1) {
-        map.fitBounds(points.map((p) => [p.lat, p.lng] as [number, number]), { padding: [36, 36], maxZoom: 13 });
+        map.fitBounds(points.map((p) => [p.lat, p.lng] as [number, number]), { padding: [40, 40], maxZoom });
       }
     }, 60);
     return () => window.clearTimeout(id);
@@ -42,21 +45,27 @@ function Fit({ points, fitKey }: { points: LatLng[]; fitKey: string }) {
   return null;
 }
 
-/** OpenStreetMap with our dots and lines. If tiles cannot load, the dots still tell the story. */
+/**
+ * OpenStreetMap with our dots and lines. The tiles are toned down in CSS so the data leads:
+ * 'roads' keeps streets readable for someone travelling, 'quiet' is nearly grey for dashboards.
+ * If tiles cannot load, the dots still tell the story.
+ */
 export default function RegionMap({
-  dots, lines = [], fit, fitKey, className = '',
+  dots, lines = [], fit, fitKey, className = '', tone = 'roads', maxZoom = 13,
 }: {
   dots: MapDot[];
   lines?: MapLine[];
   fit: LatLng[];
   fitKey: string;
   className?: string;
+  tone?: 'roads' | 'quiet';
+  maxZoom?: number;
 }) {
   return (
-    <div dir="ltr" className={`overflow-hidden ${className}`}>
+    <div dir="ltr" className={`map-${tone} overflow-hidden ${className}`}>
       <MapContainer center={[33.6, 72.85]} zoom={9} scrollWheelZoom={false} className="h-full w-full" attributionControl>
         <TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' url="https://tile.openstreetmap.org/{z}/{x}/{y}.png" />
-        <Fit points={fit} fitKey={fitKey} />
+        <Fit points={fit} fitKey={fitKey} maxZoom={maxZoom} />
         {lines.map((l) => (
           <Polyline
             key={l.id}
@@ -64,8 +73,9 @@ export default function RegionMap({
             pathOptions={{
               color: l.color,
               weight: l.weight ?? 5,
-              opacity: 0.9,
-              dashArray: l.dashed ? '6 10' : undefined,
+              opacity: 0.92,
+              lineCap: 'round',
+              dashArray: l.dashed ? '4 9' : undefined,
               className: l.animate ? 'route-line' : undefined,
             }}
           />
@@ -75,10 +85,10 @@ export default function RegionMap({
             key={d.id}
             center={[d.lat, d.lng]}
             radius={d.radius ?? 7}
-            pathOptions={{ color: d.ring ?? '#ffffff', weight: 2, fillColor: d.color, fillOpacity: d.opacity ?? 1 }}
+            pathOptions={{ color: d.ring ?? '#ffffff', weight: d.ringWidth ?? 2.5, opacity: d.ringOpacity ?? 1, fillColor: d.color, fillOpacity: d.opacity ?? 1 }}
             eventHandlers={d.onClick ? { click: d.onClick } : undefined}
           >
-            <Tooltip direction="top" offset={[0, -6]} permanent={d.permanent}>
+            <Tooltip direction="top" offset={[0, -8]} permanent={d.permanent}>
               {d.label}
             </Tooltip>
           </CircleMarker>
