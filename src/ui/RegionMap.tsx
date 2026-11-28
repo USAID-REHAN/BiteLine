@@ -1,6 +1,6 @@
 import 'leaflet/dist/leaflet.css';
 import { useEffect } from 'react';
-import { CircleMarker, MapContainer, Polyline, TileLayer, Tooltip, useMap } from 'react-leaflet';
+import { CircleMarker, MapContainer, Polyline, TileLayer, Tooltip, useMap, useMapEvents } from 'react-leaflet';
 import type { LatLng } from '../core/types';
 
 export interface MapDot extends LatLng {
@@ -45,14 +45,22 @@ function Fit({ points, fitKey, maxZoom }: { points: LatLng[]; fitKey: string; ma
   return null;
 }
 
+/** Lets someone set their position by tapping the map. */
+function Picker({ onPick }: { onPick: (p: LatLng) => void }) {
+  useMapEvents({ click: (e) => onPick({ lat: e.latlng.lat, lng: e.latlng.lng }) });
+  return null;
+}
+
 /**
  * OpenStreetMap with our dots and lines. The tiles are toned down in CSS so the data leads:
  * 'roads' keeps streets readable for someone travelling, 'quiet' is nearly grey for dashboards.
  * If tiles cannot load, the dots still tell the story.
  */
 export default function RegionMap({
-  dots, lines = [], fit, fitKey, className = '', tone = 'roads', maxZoom = 13,
+  dots, lines = [], fit, fitKey, className = '', tone = 'roads', maxZoom = 13, onPick,
 }: {
+  /** Called with the point when the map itself is tapped. */
+  onPick?: (p: LatLng) => void;
   dots: MapDot[];
   lines?: MapLine[];
   fit: LatLng[];
@@ -66,6 +74,7 @@ export default function RegionMap({
       <MapContainer center={[33.6, 72.85]} zoom={9} scrollWheelZoom={false} className="h-full w-full" attributionControl>
         <TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' url="https://tile.openstreetmap.org/{z}/{x}/{y}.png" />
         <Fit points={fit} fitKey={fitKey} maxZoom={maxZoom} />
+        {onPick && <Picker onPick={onPick} />}
         {lines.map((l) => (
           <Polyline
             key={l.id}

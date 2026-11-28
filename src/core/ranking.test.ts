@@ -7,13 +7,13 @@ const HOUR = 3_600_000;
 
 const fac = (id: string, over: Partial<Facility> = {}): Facility => ({
   id, name: id, nameUr: id, kind: 'thq', sector: 'public', district: 'D', tehsil: 'T',
-  lat: 0, lng: 0, phone: '', doctor: '24h', rabiesCentre: false, ...over,
+  lat: 0, lng: 0, phone: '', doctor: '24h', rabiesCentre: false, checked: 'map', ...over,
 });
 
 const state = (stock: Partial<Record<Med, number>>, over: Partial<FacilityState> = {}): FacilityState => ({
   stock: { asv: 0, arv: 0, rig: 0, ...stock },
   expiry: { asv: null, arv: null, rig: null },
-  fridgeOk: true, doctorPresent: true, updatedAt: NOW - HOUR, verifiedAt: null, reportedOut: {}, ...over,
+  fridgeOk: true, doctorPresent: true, updatedAt: NOW - HOUR, verifiedAt: null, reportedOut: {}, reports: {}, trust: { ok: 0, bad: 0 }, ...over,
 });
 
 function rank(
@@ -67,14 +67,25 @@ describe('availableUnits', () => {
 
 describe('confidence', () => {
   it('falls as the last update gets older', () => {
-    expect(confidence(30, 10, 1, false)).toBeGreaterThan(confidence(30, 10, 30, false));
-    expect(confidence(30, 10, 30, false)).toBeGreaterThan(confidence(30, 10, 60, false));
+    expect(confidence(30, 10, 1)).toBeGreaterThan(confidence(30, 10, 30));
+    expect(confidence(30, 10, 30)).toBeGreaterThan(confidence(30, 10, 60));
   });
   it('is lower when the shelf holds only just enough', () => {
-    expect(confidence(10, 10, 1, false)).toBeLessThan(confidence(30, 10, 1, false));
+    expect(confidence(10, 10, 30)).toBeLessThan(confidence(30, 10, 30));
   });
-  it('collapses when a patient reported the medicine missing', () => {
-    expect(confidence(30, 10, 1, true)).toBeLessThanOrEqual(0.1);
+  it('is lower at a facility that uses the medicine quickly', () => {
+    expect(confidence(30, 10, 30, { usePerDay: 2 })).toBeLessThan(confidence(30, 10, 30, { usePerDay: 0.05 }));
+  });
+  it('is cut, not zeroed, by a single patient report', () => {
+    const one = confidence(30, 10, 1, { reports: 1 });
+    expect(one).toBeLessThan(confidence(30, 10, 1) * 0.5);
+    expect(one).toBeGreaterThan(0.2);
+  });
+  it('collapses when two patients reported the medicine missing', () => {
+    expect(confidence(30, 10, 1, { reports: 2 })).toBeLessThanOrEqual(0.1);
+  });
+  it('rises for a facility patients have confirmed many times', () => {
+    expect(confidence(30, 10, 60, { trust: { ok: 12, bad: 0 } })).toBeGreaterThan(confidence(30, 10, 60));
   });
 });
 
@@ -85,7 +96,7 @@ describe('rankFacilities', () => {
       { f: fac('far'), s: state({ asv: 30 }), min: 20 },
     ]);
     expect(r.options[0].facility.id).toBe('far');
-    expect(r.blocked).toContainEqual(expect.objectContaining({ why: 'no_stock', facility: expect.objectContaining({ id: 'near' }) }));
+    expect(r.blocked).toContainEqual(expect.objectContaining({ why: 'no_stock', med: 'asv', facility: expect.objectContaining({ id: 'near' }) }));
   });
 
   it('offers only facilities with a doctor on duty at 2 am', () => {
@@ -105,7 +116,7 @@ describe('rankFacilities', () => {
       { f: fac('fresh'), s: state({ asv: 30 }, { updatedAt: NOW - HOUR }), min: 16 },
     ]);
     expect(r.options.map((o) => o.facility.id)).toEqual(['fresh', 'stale']);
-    expect(r.options[1].stale).toBe(true);
+    expect(r.options[1]).toMatchObject({ stale: true, callFirst: true });
     expect(r.options[1].expectedMin).toBeGreaterThan(r.options[1].travelMin);
   });
 
@@ -116,6 +127,15 @@ describe('rankFacilities', () => {
     ]);
     expect(r.options[0].facility.id).toBe('confirmed');
     expect(r.options[0].stale).toBe(false);
+  });
+
+  it('trusts an old count less at a facility that uses the medicine fast', () => {
+    const rows = [
+      { f: fac('busy'), s: state({ asv: 30 }, { updatedAt: NOW - 30 * HOUR }), min: 10 },
+      { f: fac('quiet'), s: state({ asv: 30 }, { updatedAt: NOW - 30 * HOUR }), min: 10 },
+    ];
+    const r = rank(rows, { usePerDay: (id) => (id === 'busy' ? 20 : 0.5) });
+    expect(r.options.map((o) => o.facility.id)).toEqual(['quiet', 'busy']);
   });
 
   it('sends five category 3 dog-bite patients to a place with enough for all of them', () => {
@@ -150,12 +170,30 @@ describe('rankFacilities', () => {
     expect(r.blocked[0]).toMatchObject({ why: 'fridge' });
   });
 
-  it('blocks a facility a patient just reported empty, until staff update the count', () => {
-    const reported = state({ asv: 30 }, { updatedAt: NOW - 5 * HOUR, reportedOut: { asv: NOW - HOUR } });
-    expect(rank([{ f: fac('a'), s: reported, min: 5 }]).blocked[0]).toMatchObject({ why: 'reported_out' });
+  it('demotes a facility on one patient report and asks the family to call first', () => {
+    const reported = state({ asv: 30 }, { updatedAt: NOW - 5 * HOUR, reportedOut: { asv: NOW - HOUR }, reports: { asv: 1 } });
+    const r = rank([
+      { f: fac('reported'), s: reported, min: 5 },
+      { f: fac('clean'), s: state({ asv: 30 }), min: 14 },
+    ]);
+    expect(r.options.map((o) => o.facility.id)).toEqual(['clean', 'reported']);
+    expect(r.options[1]).toMatchObject({ reported: true, callFirst: true });
+    expect(r.options[1].reasons).toContain('one_report');
+  });
 
-    const corrected = state({ asv: 30 }, { updatedAt: NOW - 0.5 * HOUR, reportedOut: { asv: NOW - HOUR } });
-    expect(rank([{ f: fac('a'), s: corrected, min: 5 }]).options).toHaveLength(1);
+  it('stops sending people after two reports, until staff update the count', () => {
+    const twice = state({ asv: 30 }, { updatedAt: NOW - 5 * HOUR, reportedOut: { asv: NOW - HOUR }, reports: { asv: 2 } });
+    expect(rank([{ f: fac('a'), s: twice, min: 5 }]).blocked[0]).toMatchObject({ why: 'reported_out', med: 'asv' });
+
+    const answered = state({ asv: 30 }, { updatedAt: NOW - 0.5 * HOUR, reportedOut: { asv: NOW - HOUR }, reports: { asv: 2 } });
+    const r = rank([{ f: fac('a'), s: answered, min: 5 }]);
+    expect(r.options).toHaveLength(1);
+    expect(r.options[0].reported).toBe(false);
+  });
+
+  it('forgets a patient report after a day', () => {
+    const old = state({ asv: 30 }, { updatedAt: NOW - 40 * HOUR, reportedOut: { asv: NOW - 30 * HOUR }, reports: { asv: 2 } });
+    expect(rank([{ f: fac('a'), s: old, min: 5 }]).options).toHaveLength(1);
   });
 
   it('does not offer the last course when it is already held for someone else', () => {
@@ -178,5 +216,40 @@ describe('rankFacilities', () => {
   it('drops facilities beyond four hours of travel', () => {
     const r = rank([{ f: fac('remote'), s: state({ asv: 30 }), min: 300 }]);
     expect(r.options).toEqual([]);
+  });
+});
+
+describe('vaccine-only alternative for a category 3 dog bite', () => {
+  const full = { f: fac('full'), s: state({ arv: 10, rig: 6 }), min: 59 };
+  const dog = { bite: 'dog' as const, patients: 1, category: 3 as const };
+
+  it('points out a much closer centre that has the vaccine but not the antibody shot', () => {
+    const r = rank([{ f: fac('near'), s: state({ arv: 10, rig: 0 }), min: 9 }, full], dog);
+    expect(r.options[0].facility.id).toBe('full');
+    expect(r.vaccineOnly).toMatchObject({ facility: { id: 'near' }, travelMin: 9 });
+  });
+
+  it('says nothing when the saving is under half an hour', () => {
+    const r = rank([{ f: fac('near'), s: state({ arv: 10, rig: 0 }), min: 40 }, full], dog);
+    expect(r.vaccineOnly).toBeNull();
+  });
+
+  it('never suggests a centre with no doctor on duty or a failed fridge', () => {
+    const closed = rank([{ f: fac('near', { doctor: 'day' }), s: state({ arv: 10, rig: 0 }), min: 9 }, full], { ...dog, hour: 2 });
+    const warm = rank([{ f: fac('near'), s: state({ arv: 10, rig: 0 }, { fridgeOk: false }), min: 9 }, full], dog);
+    expect(closed.vaccineOnly).toBeNull();
+    expect(warm.vaccineOnly).toBeNull();
+  });
+
+  it('does not suggest a centre where a patient has just reported the vaccine missing', () => {
+    const reported = state({ arv: 10, rig: 0 }, { updatedAt: NOW - 5 * HOUR, reportedOut: { arv: NOW - HOUR }, reports: { arv: 1 } });
+    const r = rank([{ f: fac('near'), s: reported, min: 9 }, full], dog);
+    expect(r.vaccineOnly).toBeNull();
+  });
+
+  it('does not apply to a category 2 bite, which needs the vaccine only', () => {
+    const r = rank([{ f: fac('near'), s: state({ arv: 10, rig: 0 }), min: 9 }, full], { ...dog, category: 2 });
+    expect(r.options[0].facility.id).toBe('near');
+    expect(r.vaccineOnly).toBeNull();
   });
 });

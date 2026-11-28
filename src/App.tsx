@@ -1,11 +1,16 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import Demo from './views/Demo';
-import Facility from './views/Facility';
 import Helper from './views/Helper';
-import Landing from './views/Landing';
 
-/** The district dashboard brings the solver with it, so it loads only when someone opens it. */
+/**
+ * The helper view is what someone opens in an emergency, so it is the only screen in the first
+ * download. Everything else, including the solver and the map, loads when it is opened.
+ */
+const Landing = lazy(() => import('./views/Landing'));
+const Facility = lazy(() => import('./views/Facility'));
+const Demo = lazy(() => import('./views/Demo'));
 const Officer = lazy(() => import('./views/Officer'));
+
+const Opening = () => <div className="band min-h-dvh px-6 py-16 text-center text-lg font-semibold text-white/80">Opening...</div>;
 
 /** Hash routing, so the app works from any static host and any sub-path. */
 function useRoute() {
@@ -26,16 +31,17 @@ export default function App() {
   const { path, params } = useRoute();
 
   if (path === '/help') return <Helper />;
-  if (path === '/facility') {
-    return <Facility facilityId={params.get('id') ?? 'dhq_rwp'} onSelect={(id) => (window.location.hash = `#/facility?id=${id}`)} />;
-  }
-  if (path === '/officer') {
-    return (
-      <Suspense fallback={<div className="band min-h-dvh px-6 py-16 text-center text-lg font-semibold text-white/80">Opening the district office...</div>}>
+  return (
+    <Suspense fallback={<Opening />}>
+      {path === '/facility' ? (
+        <Facility facilityId={params.get('id') ?? 'dhq_rwp'} onSelect={(id) => (window.location.hash = `#/facility?id=${id}`)} />
+      ) : path === '/officer' ? (
         <Officer />
-      </Suspense>
-    );
-  }
-  if (path === '/demo') return <Demo />;
-  return <Landing />;
+      ) : path === '/demo' ? (
+        <Demo />
+      ) : (
+        <Landing />
+      )}
+    </Suspense>
+  );
 }

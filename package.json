@@ -9,7 +9,10 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "geodata": "node scripts/build-geodata.mjs"
+    "geodata": "node scripts/build-geodata.mjs",
+    "train:intake": "node scripts/train-intake.mjs",
+    "train:availability": "node scripts/train-availability.mjs",
+    "verify:facilities": "node scripts/verify-facilities.mjs"
   },
   "dependencies": {
     "@fontsource-variable/overpass": "^5.3.0",
@@ -17,6 +20,8 @@
     "highs": "^1.16.0",
     "leaflet": "^1.9.4",
     "lucide-react": "^1.82.0",
+    "mqtt": "^5.16.1",
+    "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-leaflet": "^5.0.0",
@@ -26,6 +31,7 @@
     "@tailwindcss/vite": "^4.3.5",
     "@types/leaflet": "^1.9.23",
     "@types/node": "^26.6.11",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",

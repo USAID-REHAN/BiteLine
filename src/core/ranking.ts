@@ -1,12 +1,14 @@
+import { availabilityProbability, type Trust } from './availability';
 import {
-  AGE_BANDS_H, AGE_FACTORS, ARV_VISITS_PER_VIAL, ASV_VIALS_PER_COURSE, DAY_END, DAY_START, MAX_TRAVEL_MIN, REPORT_OUT_HOURS,
+  AGE_BANDS_H, ARV_VISITS_PER_VIAL, ASV_VIALS_PER_COURSE, DAY_END, DAY_START, MAX_TRAVEL_MIN, ONE_REPORT_FACTOR, REPORT_OUT_HOURS, REPORTS_TO_BLOCK,
+  VACCINE_FIRST_MIN_SAVING,
 } from './constants';
 import type { Bite, Facility, FacilityState, Hold, Med, Need } from './types';
 
 const HOUR_MS = 3_600_000;
 
 export type BlockReason = 'no_stock' | 'not_enough' | 'no_doctor_now' | 'fridge' | 'reported_out';
-export type ReasonKey = 'in_stock' | 'doctor_now' | 'fresh' | 'ageing' | 'stale' | 'patient_confirmed' | 'last_units' | 'free';
+export type ReasonKey = 'in_stock' | 'doctor_now' | 'fresh' | 'ageing' | 'stale' | 'patient_confirmed' | 'one_report' | 'last_units' | 'free';
 
 export interface RankInput {
   bite: Bite;
@@ -22,17 +24,23 @@ export interface RankInput {
   travelMin: Record<string, number>;
   /** Minutes between two facilities, for the cost of being sent on. */
   betweenMin: (a: string, b: string) => number;
+  /** Units of a medicine a facility usually uses in a day (from the forecast). Optional. */
+  usePerDay?: (facilityId: string, med: Med) => number;
 }
 
 export interface Option {
   facility: Facility;
   travelMin: number;
-  /** Chance the medicine is really there on arrival, 0 to 1. */
+  /** Chance the medicine is really there on arrival, 0 to 1, from the availability model. */
   confidence: number;
   /** Travel time plus the expected cost of a wasted trip. This is what we sort by. */
   expectedMin: number;
   ageHours: number;
   stale: boolean;
+  /** One patient has reported the medicine missing and staff have not answered yet. */
+  reported: boolean;
+  /** Old count or an unanswered report: worth a phone call before setting out. */
+  callFirst: boolean;
   available: Need;
   reasons: ReasonKey[];
 }
@@ -59,6 +67,11 @@ export interface RankResult {
   split: SplitPart[] | null;
   /** Nearest 24-hour hospital, offered when nothing has confirmed stock. */
   fallback: { facility: Facility; travelMin: number } | null;
+  /**
+   * Category 3 dog bites only: a much closer centre that has the vaccine but not the antibody shot.
+   * Shown as a choice with the full option; a doctor there decides about the antibody shot.
+   */
+  vaccineOnly: { facility: Facility; travelMin: number } | null;
 }
 
 /** What the facility must have on the shelf to treat this group. */
@@ -91,19 +104,31 @@ export function isStale(ageHours: number): boolean {
   return ageHours > AGE_BANDS_H[2];
 }
 
-/** Chance the medicine is really on the shelf, from how deep the stock is and how old the count is. */
-export function confidence(avail: number, need: number, ageHours: number, reportedOut: boolean): number {
-  if (reportedOut) return 0.1;
-  const depth = need > 0 ? avail / need : 3;
-  const depthFactor = depth >= 3 ? 0.98 : depth >= 2 ? 0.95 : 0.88;
-  const band = AGE_BANDS_H.findIndex((limit) => ageHours <= limit);
-  const ageFactor = AGE_FACTORS[band === -1 ? AGE_BANDS_H.length : band];
-  return depthFactor * ageFactor;
+/** Patient reports that the medicine was missing, still unanswered by staff and still recent. */
+export function activeReports(s: FacilityState, med: Med, now: number): number {
+  const at = s.reportedOut[med];
+  if (at == null || at <= s.updatedAt || now - at > REPORT_OUT_HOURS * HOUR_MS) return 0;
+  return s.reports[med] ?? 1;
 }
 
-function reportedOutRecently(s: FacilityState, med: Med, now: number): boolean {
-  const at = s.reportedOut[med];
-  return at != null && at > s.updatedAt && now - at <= REPORT_OUT_HOURS * HOUR_MS;
+export interface Signals {
+  /** Unanswered patient reports that this medicine was missing. */
+  reports?: number;
+  /** The facility's record with patients. */
+  trust?: Trust;
+  /** Patients' worth of this medicine the facility usually uses in a day. */
+  usePerDay?: number;
+}
+
+/**
+ * Chance the medicine is really on the shelf. The number comes from the learned availability
+ * model; patient reports adjust it by fixed, stated rules.
+ */
+export function confidence(avail: number, need: number, ageHours: number, signals: Signals = {}): number {
+  const reports = signals.reports ?? 0;
+  if (reports >= REPORTS_TO_BLOCK) return 0.05;
+  const p = availabilityProbability(need > 0 ? avail / need : 8, ageHours, signals.usePerDay ?? 0, signals.trust);
+  return reports === 1 ? p * ONE_REPORT_FACTOR : p;
 }
 
 /** How many patients of this kind the facility could treat with what is available. */
@@ -117,9 +142,10 @@ function capacity(bite: Bite, category: 2 | 3 | null, avail: Record<Med, number>
  * Ranks facilities by expected time to actual treatment:
  *   travel time + (1 - confidence) x detour to the next facility that could treat this patient.
  * Facilities that cannot treat the patient right now are returned separately with the reason.
+ * The rule and its hard limits are fixed. Only the confidence number is learned.
  */
 export function rankFacilities(input: RankInput): RankResult {
-  const { bite, patients, category, facilities, states, holds, now, hour, travelMin, betweenMin } = input;
+  const { bite, patients, category, facilities, states, holds, now, hour, travelMin, betweenMin, usePerDay } = input;
   const need = needFor(bite, patients, category);
   const meds = Object.keys(need) as Med[];
 
@@ -141,7 +167,7 @@ export function rankFacilities(input: RankInput): RankResult {
     let why: BlockReason | null = null;
     let med: Med | undefined;
     if ((med = meds.find((m) => avail[m] === 0))) why = 'no_stock';
-    else if ((med = meds.find((m) => reportedOutRecently(s, m, now)))) why = 'reported_out';
+    else if ((med = meds.find((m) => activeReports(s, m, now) >= REPORTS_TO_BLOCK))) why = 'reported_out';
     else if (!s.fridgeOk) why = 'fridge';
     else if (!onDuty(f, s, hour)) why = 'no_doctor_now';
     else if ((med = meds.find((m) => avail[m] < need[m]!))) why = 'not_enough';
@@ -159,13 +185,23 @@ export function rankFacilities(input: RankInput): RankResult {
 
   const options: Option[] = candidates.map(({ f, s, avail, t }) => {
     const ageHours = dataAgeHours(s, now);
-    const conf = Math.min(...meds.map((m) => confidence(avail[m], need[m]!, ageHours, false)));
+    const reported = meds.some((m) => activeReports(s, m, now) > 0);
+    const conf = Math.min(
+      ...meds.map((m) =>
+        confidence(avail[m], need[m]!, ageHours, {
+          reports: activeReports(s, m, now),
+          trust: s.trust,
+          usePerDay: usePerDay ? usePerDay(f.id, m) / need[m]! : 0,
+        }),
+      ),
+    );
     const others = candidates.filter((c) => c.f.id !== f.id);
     const detour = others.length ? Math.min(...others.map((c) => betweenMin(f.id, c.f.id))) : 60;
 
     const stale = isStale(ageHours);
     const reasons: ReasonKey[] = ['in_stock', 'doctor_now'];
-    if (s.verifiedAt != null && s.verifiedAt >= s.updatedAt) reasons.push('patient_confirmed');
+    if (reported) reasons.push('one_report');
+    else if (s.verifiedAt != null && s.verifiedAt >= s.updatedAt) reasons.push('patient_confirmed');
     else reasons.push(stale ? 'stale' : ageHours > AGE_BANDS_H[1] ? 'ageing' : 'fresh');
     if (meds.some((m) => avail[m] < need[m]! * 2)) reasons.push('last_units');
     if (f.sector === 'public') reasons.push('free');
@@ -177,6 +213,8 @@ export function rankFacilities(input: RankInput): RankResult {
       expectedMin: t + (1 - conf) * detour,
       ageHours,
       stale,
+      reported,
+      callFirst: stale || reported,
       available: Object.fromEntries(meds.map((m) => [m, avail[m]])) as Need,
       reasons,
     };
@@ -206,5 +244,25 @@ export function rankFacilities(input: RankInput): RankResult {
     if (always) fallback = { facility: always, travelMin: travelMin[always.id] };
   }
 
-  return { need, options, blocked, split, fallback };
+  // A category 3 bite needs both medicines. If the only thing a much closer centre lacks is the
+  // antibody shot, say so: starting the vaccine sooner may matter, and a doctor there can decide.
+  let vaccineOnly: RankResult['vaccineOnly'] = null;
+  if (bite === 'dog' && category === 3) {
+    const limit = options.length ? options[0].travelMin - VACCINE_FIRST_MIN_SAVING : Infinity;
+    const vaccineNeed = need.arv!;
+    const near = blocked
+      .filter((b) => b.med === 'rig' && (b.why === 'no_stock' || b.why === 'not_enough') && b.travelMin <= limit)
+      .filter((b) => {
+        const s = states[b.facility.id];
+        return (
+          s.fridgeOk &&
+          onDuty(b.facility, s, hour) &&
+          availableUnits(b.facility.id, 'arv', s, holds, now) >= vaccineNeed &&
+          activeReports(s, 'arv', now) === 0
+        );
+      })[0];
+    if (near) vaccineOnly = { facility: near.facility, travelMin: near.travelMin };
+  }
+
+  return { need, options, blocked, split, fallback, vaccineOnly };
 }

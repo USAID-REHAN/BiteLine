@@ -103,8 +103,10 @@ export function Toggle({
 
 /** One medicine, one tile: a count you can read across a room and buttons for a thumb. */
 export function Stepper({
-  value, onStep, label, hint, step = 1, bigStep, flashKey, tone = 'ok',
+  value, onStep, label, sub, hint, step = 1, bigStep, flashKey, tone = 'ok',
 }: {
+  /** The same name in Urdu, shown under the label. */
+  sub?: string;
   value: number;
   onStep: (delta: number) => void;
   label: string;
@@ -120,7 +122,14 @@ export function Stepper({
   return (
     <div className="panel flex flex-col p-5">
       <div className="flex items-start justify-between gap-3">
-        <span className="text-[16px] font-bold text-ink">{label}</span>
+        <span className="min-w-0">
+          <span className="block text-[16px] font-bold text-ink">{label}</span>
+          {sub && (
+            <span lang="ur" dir="rtl" className="ur-tight block text-left text-[15px] font-semibold text-ink-3">
+              {sub}
+            </span>
+          )}
+        </span>
         <span className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${tone === 'ok' ? 'bg-sign-mid' : tone === 'warn' ? 'bg-amber' : 'bg-rescue'}`} aria-hidden="true" />
       </div>
       <div className="mt-3 flex items-center justify-between gap-2">

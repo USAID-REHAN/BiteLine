@@ -59,11 +59,11 @@ describe('suggestTransfers', () => {
 
 describe('buildAlerts', () => {
   const fac = (id: string): Facility => ({
-    id, name: id, nameUr: id, kind: 'thq', sector: 'public', district: 'D', tehsil: 'T', lat: 0, lng: 0, phone: '', doctor: '24h', rabiesCentre: false,
+    id, name: id, nameUr: id, kind: 'thq', sector: 'public', district: 'D', tehsil: 'T', lat: 0, lng: 0, phone: '', doctor: '24h', rabiesCentre: false, checked: 'map',
   });
   const st = (over: Partial<FacilityState> = {}): FacilityState => ({
     stock: { asv: 20, arv: 10, rig: 0 }, expiry: { asv: '2027-09-01', arv: '2027-09-01', rig: null },
-    fridgeOk: true, doctorPresent: true, updatedAt: NOW - HOUR, verifiedAt: null, reportedOut: {}, ...over,
+    fridgeOk: true, doctorPresent: true, updatedAt: NOW - HOUR, verifiedAt: null, reportedOut: {}, reports: {}, trust: { ok: 0, bad: 0 }, ...over,
   });
   const kinds = (s: FacilityState) => buildAlerts([fac('a')], { a: s }, NOW).map((a) => a.kind);
 

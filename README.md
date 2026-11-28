@@ -24,11 +24,11 @@ One web app, three screens, sharing live state.
 
 | Screen | For | What it does |
 |---|---|---|
-| **Helper** (`#/help`) | The patient, family, a bystander, a Rescue 1122 dispatcher | Urdu-first. Two taps to first aid, then the best facility with reasons, a road route, a 1122 button, WhatsApp share. "We are going here" warns the hospital and holds the medicine for 90 minutes. For dog bites it tracks the three-visit vaccine course. Works offline. |
-| **Facility** (`#/facility`) | Hospital and clinic staff | One-tap stock counts, fridge and doctor switches, and a list of patients on the way. |
-| **District office** (`#/officer`) | Health officials | The supply gap, a live stock map, alerts, an exact placement plan with a reason for every site, stock moves that can be applied, and a simulation that can be re-run. |
+| **Helper** (`#/help`) | The patient, family, a bystander, a Rescue 1122 dispatcher | Urdu-first. Tap, speak or type what happened; first aid; then the best facility with reasons, a road route, a 1122 button, WhatsApp and SMS share. "We are going here" warns the hospital and holds the medicine for 90 minutes. For dog bites it tracks the three-visit vaccine course. Works offline. |
+| **Facility** (`#/facility`) | Hospital and clinic staff | One-tap stock counts with undo, fridge and doctor switches, patients on the way, and an activity record. |
+| **District office** (`#/officer`) | Health officials | The supply gap, a live stock map, alerts, a forecast of which centres run out first, an exact placement plan with a reason for every site, stock moves that can be applied, and a simulation that can be re-run. |
 
-`#/demo` shows all three side by side. A tap on one reaches the others within a second.
+`#/demo` shows all three side by side. A tap on one reaches the others within a second. "Demo controls" can start a **live room**, so a phone and a laptop share the same data.
 
 ## How it decides
 
@@ -41,7 +41,7 @@ expected minutes = travel time + (1 − confidence) × detour to the next facili
 confidence       = stock depth factor × age-of-data factor
 ```
 
-A hospital 10 minutes away whose count is three days old can rank below one 16 minutes away that confirmed an hour ago. Old data loses rank on its own; a patient confirming treatment restores it; a patient reporting a stock-out removes the facility until staff confirm their counts.
+A hospital 10 minutes away whose count is three days old can rank below one 16 minutes away that confirmed an hour ago. Old data loses rank on its own; a patient confirming treatment restores it. One patient reporting the medicine missing demotes a facility and asks the next family to check first; it takes two reports to stop sending people there, so one mistaken tap cannot remove a hospital.
 
 Code: [`src/core/ranking.ts`](src/core/ranking.ts)
 
@@ -59,13 +59,25 @@ If the solver cannot load, a greedy planner takes over and the screen says so.
 
 Code: [`src/core/optimizer.ts`](src/core/optimizer.ts)
 
+## Where AI helps, and where it is kept out
+
+Three small models, trained by scripts in this repository, run on the device. No cloud AI service and no large language model is used.
+
+| Model | What it does | How it was built | How it is kept in check |
+|---|---|---|---|
+| **Intake** ([`src/core/intake.ts`](src/core/intake.ts)) | Reads what someone says or types in Urdu script, Roman Urdu, English or Punjabi and fills in the first form: snake or dog, how many people, skin broken or not. | Logistic regression on hashed character n-grams, trained on 3,300 sentences generated from our own phrase lists (`npm run train:intake`). 44 of 44 hand-written, unseen sentences classified correctly; real users will be messier. | It only pre-fills. The next screen shows what it understood and the person confirms or corrects it. Below 60% confidence it says nothing. |
+| **Availability** ([`src/core/availability.ts`](src/core/availability.ts)) | Estimates the chance the medicine is really on the shelf, from the age of the count, the depth of stock, how fast the facility uses it, and that facility's record with patients. | Logistic regression fitted to 60,000 simulated stock histories (`npm run train:availability`), because no real history exists yet. Each patient confirmation or "not there" report updates the facility's reliability. | It supplies one number to the ranking. No stock, no doctor on duty and a failed fridge are fixed rules it cannot override. |
+| **Forecast** ([`src/core/forecast.ts`](src/core/forecast.ts)) | Predicts which facilities will run out of vaccine or antibody shots first, with a range. | Exponential smoothing over 30 days of daily use. The usage history in the demo is generated. | It ranks warnings for an officer, who decides what to move. |
+
+**Not AI, on purpose:** first-aid text (fixed, from WHO guidance), the safety rules above, and the placement plan (exact optimisation with stated rules).
+
 ### What the prototype shows (demo data, modelled demand)
 
 | | Today | With BiteLine |
 |---|---|---|
 | Antivenom on the shelf against yearly need | 498 of about 2,010 vials: 76% of patients would go without | Same stock; the gap is reported by tehsil |
-| Expected patients a year within an hour of antivenom (planning model) | 33 | 49 |
-| Treated within the hour (simulation of 250 years) | 11% | 14% with routing alone, 20% with routing and the plan |
+| Expected patients a year within an hour of antivenom (planning model) | 33 | 48 |
+| Treated within the hour (simulation of 250 years) | 11% | 19% with routing and the plan |
 | Facilities visited that could not treat, per patient (simulation) | 3.6 | 0 |
 | Snakebite in a village near Kotli Sattian: time to antivenom | about 2 hours | 3 minutes after the plan's stock moves, at the tehsil hospital that had none |
 
@@ -76,21 +88,23 @@ These figures come from the running app and can be reproduced on the Smart plan 
 **Real**
 
 - Road travel times between 57 towns and 28 facilities, precomputed from the OpenStreetMap road network, and live road times and routes from the patient's position when online.
-- The ranking rule, the placement solver, the transfer engine and the simulations. 106 unit tests cover them, including every row of our "every situation" table.
-- First-aid text, fixed and bilingual, following WHO guidance. Nothing is generated.
+- The ranking rule, the placement solver, the transfer engine, the simulations and the three AI models. 166 unit tests cover them, including every row of our "every situation" table.
+- Live rooms: devices that open the same room share stock, holds and cases through a public message relay. Tested between two separate origins.
+- First-aid text, fixed and bilingual. It was checked against WHO's snakebite first-aid page and rabies fact sheet on 28 Nov 2026 and corrected where it differed. Nothing is generated.
 - Offline use: the app shell, first aid and the 1122 button work with no network.
 
 **Simulated, and labelled on screen**
 
-- Stock levels, update times, expiry dates and phone numbers.
-- Private hospital names are fictional. Public facility names and positions were typed from memory and refined against OpenStreetMap; they must be verified with the district health authority before any pilot.
+- Stock levels, update times, expiry dates and each facility's usage history.
+- No phone numbers are stored, so the app never dials a number it cannot vouch for.
+- Private hospital names are fictional. Of the 24 other facilities, 7 were found by name in OpenStreetMap, 10 are named in news reports or government documents, and 7 (two tehsil hospitals and five rural health centres) could not be confirmed and are marked "unverified" on screen. See `src/data/places.raw.ts` and `npm run verify:facilities`.
 - Demand is modelled from population, terrain and published national figures, not from bite reports.
-- Live sync works between tabs and frames on one device. A hosted database is the first step after the hackathon.
+- Live rooms use a free public relay with no accounts: anyone with the room code can read and change the demo data. A private server with facility logins is the first step after the hackathon.
 
 **Not built**
 
-- Facility logins and a hosted backend; DHIS2 and NIH supply integration.
-- Access for feature phones by missed call or voice menu.
+- Facility logins and a hosted database; DHIS2 and NIH supply integration. (The hospital console keeps an activity record and an undo, but anyone can open it.)
+- Access for feature phones by missed call or voice menu. (A helper can send the destination and the vaccine dates by SMS.)
 - Fridge temperature sensors (the fridge status is a switch).
 
 ## Run it
@@ -103,6 +117,14 @@ npm run dev        # http://localhost:5173
 npm test           # unit tests
 npm run build      # type-check and build to dist/
 npm run preview    # serve the production build
+```
+
+Rebuild the models and data (all outputs are committed, so this is optional):
+
+```sh
+npm run train:intake         # language model for the intake box
+npm run train:availability   # stock-availability model
+npm run verify:facilities    # check public facilities against OpenStreetMap
 ```
 
 ### Deploy
@@ -125,6 +147,9 @@ The output is committed, so the app never depends on those services to rank faci
 ```
 src/core/        decision logic, pure TypeScript, unit-tested
   ranking.ts       who can treat this patient now, and in what order
+  intake.ts        AI: understands what someone says or types
+  availability.ts  AI: chance the medicine is really there; learns from patients
+  forecast.ts      AI: when each facility will run out
   optimizer.ts     the placement model: HiGHS solve, greedy fallback, explanations
   transfers.ts     stock moves and alerts
   simulate.ts      antivenom simulation, rabies vial sharing
@@ -135,7 +160,8 @@ src/core/        decision logic, pure TypeScript, unit-tested
 src/data/        facilities, towns, help points, road-time matrix
 src/views/       Helper, Facility, Officer, Demo, Landing
 src/ui/          map, charts, shared components
-scripts/         build-geodata.mjs
+src/sync.ts      live rooms across devices
+scripts/         build-geodata, train-intake, train-availability, verify-facilities
 docs/            refined idea and implementation plan
 ```
 
@@ -155,10 +181,12 @@ Disclosed as the competition rules require.
 | Leaflet, react-leaflet | Map | BSD-2-Clause, Hippocratic-2.1 |
 | highs (HiGHS compiled to WebAssembly) | Exact solver for the placement plan | MIT |
 | lucide-react | Icons | ISC |
+| mqtt | Live rooms: connects devices through a public message relay | MIT |
+| qrcode | QR code for joining a live room | MIT |
 | @fontsource-variable/overpass | Latin typeface (Overpass), self-hosted | OFL-1.1 |
 | @fontsource/noto-nastaliq-urdu | Urdu typeface (Noto Nastaliq Urdu), self-hosted | OFL-1.1 |
 | Vitest | Unit tests | MIT |
-| @types/react, @types/react-dom, @types/leaflet, @types/node | Type definitions | MIT |
+| @types/react, @types/react-dom, @types/leaflet, @types/node, @types/qrcode | Type definitions | MIT |
 
 ### External services and APIs
 
@@ -166,22 +194,23 @@ Disclosed as the competition rules require.
 |---|---|---|---|
 | OpenStreetMap tile server (`tile.openstreetmap.org`) | Runtime | Map background. © OpenStreetMap contributors | No |
 | OSRM public demo server (`router.project-osrm.org`) | Runtime and build time | Road travel times and the route line. The app falls back to offline estimates if it does not answer | No |
-| Nominatim (`nominatim.openstreetmap.org`) | Build time only | Refining place coordinates | No |
+| Nominatim (`nominatim.openstreetmap.org`) | Build time only | Refining place coordinates and checking that facilities exist | No |
+| Public MQTT relays (`test.mosquitto.org`, `broker.emqx.io`) | Runtime, only after someone starts or joins a live room | Carrying the shared demo state between devices | No |
 | Google Maps and WhatsApp | Runtime, only when the user taps the link | Turn-by-turn directions and sharing. These are plain links; no data is sent by the app | No |
 
 ### Browser features
 
-Geolocation (only if the user picks "My current location"), Web Speech (read-aloud, when the device has a voice for the language), Service Worker and Cache Storage (offline use), Local Storage (state on this device).
+Geolocation (only if the user picks "My current location"), Web Speech (read-aloud when the device has a voice for the language; speech-to-text for the intake box where the browser offers it, which in Chrome sends the audio to Google), Service Worker and Cache Storage (offline use), Local Storage (state on this device).
 
-No analytics, no tracking, no accounts. Nothing the user enters leaves the device, apart from coordinates sent to the routing service to get road times.
+No analytics, no tracking, no accounts. What leaves the device: coordinates sent to the routing service to get road times, speech sent to the browser's recognition service if the microphone is used, and the demo state sent to the relay if a live room is joined. Typed text is understood on the device.
 
 ### AI assistance
 
-This prototype was written with Claude Code, an AI coding assistant, which the competition rules permit. No language model runs inside the product: first aid is fixed text, and routing and placement are deterministic and explainable.
+This prototype was written with Claude Code, an AI coding assistant, which the competition rules permit. Inside the product, the three models described above are small, trained by this repository's own scripts, and run on the device; no large language model or cloud AI service is called.
 
 ### Prior work
 
-The team previously explored a related idea, "Antivenom Within Reach". No code from it is used. Everything in this repository was written during the build window (16 to 28 November 2026). New here: rabies and dog bites, live routing by stock and doctor, the confidence ranking, the facility loop with heads-up and holds, the fair-share placement model, and the transfer engine.
+The team previously explored a related idea, "Antivenom Within Reach". No code from it is used. Everything in this repository was written during the build window (16 to 28 November 2026). New here: rabies and dog bites, live routing by stock and doctor, the confidence ranking, the facility loop with heads-up and holds, the fair-share placement model, the transfer engine, the three AI models and live rooms.
 
 ## Sources for the problem
 

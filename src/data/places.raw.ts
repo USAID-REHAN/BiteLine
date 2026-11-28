@@ -3,33 +3,48 @@ import type { DemoSpot, Facility, HelpPoint, Zone } from '../core/types';
 /**
  * Pilot region: Rawalpindi, Murree and Attock districts (13 tehsils).
  *
- * DEMO DATA. Public facility names are real places typed from memory; private
- * facility names are fictional. Coordinates are approximate and are refined by
- * scripts/build-geodata.mjs. Phone numbers are placeholders. Verify everything
- * with the district health authority before a pilot.
+ * DEMO DATA. Stock is simulated. Private facility names are fictional. Public
+ * facilities were checked against OpenStreetMap and web sources on 28 Nov 2026;
+ * each carries a `checked` status and the unverified ones are marked on screen.
+ * No phone numbers are stored: the app never dials a number it cannot vouch for.
  */
+
+/**
+ * How each public facility was checked on 28 Nov 2026 (see scripts/verify-facilities.mjs):
+ *   map         found by name in OpenStreetMap; its position comes from there
+ *   report      named in a news report, a government document or an encyclopedia found by web search
+ *   unverified  typed from memory and not confirmed; must be checked before any pilot
+ * Private facilities are fictional.
+ */
+const CHECKED: Record<string, Facility['checked']> = {
+  hfh: 'map', dhq_rwp: 'map', thq_gk: 'map', rhc_mandra: 'map', thq_taxila: 'map', dhq_attock: 'map', thq_jand: 'map',
+  bbh: 'report', cgh: 'report', thq_kahuta: 'report', thq_murree: 'report', thq_hazro: 'report', thq_hassan: 'report',
+  thq_fateh: 'report', thq_pindi: 'report', rhc_rangoo: 'report', rhc_chhab: 'report',
+};
 
 const f = (
   id: string, name: string, nameUr: string, kind: Facility['kind'], tehsil: string, district: string,
   lat: number, lng: number, doctor: Facility['doctor'], rabiesCentre = false,
 ): Facility => ({
-  id, name, nameUr, kind, sector: kind === 'private' ? 'private' : 'public',
-  district, tehsil, lat, lng, phone: '051 000 0000', doctor, rabiesCentre,
+  id, name, nameUr, kind,
+  sector: kind === 'private' ? 'private' : kind === 'cantonment' ? 'cantonment' : 'public',
+  district, tehsil, lat, lng, phone: '', doctor, rabiesCentre,
+  checked: kind === 'private' ? 'fictional' : (CHECKED[id] ?? 'unverified'),
 });
 
 export const FACILITIES_RAW: Facility[] = [
   // Rawalpindi tehsil
-  f('hfh', 'Holy Family Hospital', 'ہولی فیملی ہسپتال', 'teaching', 'Rawalpindi', 'Rawalpindi', 33.6436, 73.0584, '24h', true),
+  f('hfh', 'Holy Family Hospital', 'ہولی فیملی ہسپتال', 'teaching', 'Rawalpindi', 'Rawalpindi', 33.64072, 73.05698, '24h', true),
   f('bbh', 'Benazir Bhutto Hospital', 'بینظیر بھٹو ہسپتال', 'teaching', 'Rawalpindi', 'Rawalpindi', 33.6297, 73.0716, '24h', true),
-  f('dhq_rwp', 'DHQ Hospital Rawalpindi', 'ڈی ایچ کیو ہسپتال راولپنڈی', 'dhq', 'Rawalpindi', 'Rawalpindi', 33.612, 73.056, '24h', true),
-  f('cgh', 'Cantonment General Hospital', 'کنٹونمنٹ جنرل ہسپتال', 'dhq', 'Rawalpindi', 'Rawalpindi', 33.5975, 73.0495, '24h'),
+  f('dhq_rwp', 'DHQ Hospital Rawalpindi', 'ڈی ایچ کیو ہسپتال راولپنڈی', 'dhq', 'Rawalpindi', 'Rawalpindi', 33.6126, 73.05314, '24h', true),
+  f('cgh', 'Cantonment General Hospital', 'کنٹونمنٹ جنرل ہسپتال', 'cantonment', 'Rawalpindi', 'Rawalpindi', 33.5975, 73.0495, '24h'),
   f('pvt_saddar', 'Saddar Care Hospital', 'صدر کیئر ہسپتال', 'private', 'Rawalpindi', 'Rawalpindi', 33.5946, 73.0553, '24h'),
   f('pvt_satellite', 'Rehmat Medical Centre', 'رحمت میڈیکل سنٹر', 'private', 'Rawalpindi', 'Rawalpindi', 33.6385, 73.0668, '24h'),
   f('pvt_gt', 'Gulzar Family Hospital', 'گلزار فیملی ہسپتال', 'private', 'Rawalpindi', 'Rawalpindi', 33.51, 73.165, 'day'),
   f('rhc_chakri', 'RHC Chakri', 'دیہی مرکز صحت چکری', 'rhc', 'Rawalpindi', 'Rawalpindi', 33.31, 72.786, 'day'),
   // Gujar Khan
-  f('thq_gk', 'THQ Hospital Gujar Khan', 'ٹی ایچ کیو ہسپتال گوجر خان', 'thq', 'Gujar Khan', 'Rawalpindi', 33.254, 73.304, '24h', true),
-  f('rhc_mandra', 'RHC Mandra', 'دیہی مرکز صحت مندرہ', 'rhc', 'Gujar Khan', 'Rawalpindi', 33.363, 73.24, 'day'),
+  f('thq_gk', 'THQ Hospital Gujar Khan', 'ٹی ایچ کیو ہسپتال گوجر خان', 'thq', 'Gujar Khan', 'Rawalpindi', 33.25361, 73.30866, '24h', true),
+  f('rhc_mandra', 'RHC Mandra', 'دیہی مرکز صحت مندرہ', 'rhc', 'Gujar Khan', 'Rawalpindi', 33.35652, 73.24466, 'day'),
   f('rhc_daultala', 'RHC Daultala', 'دیہی مرکز صحت دولتالہ', 'rhc', 'Gujar Khan', 'Rawalpindi', 33.191, 73.14, 'day'),
   // Kahuta, Kallar Syedan
   f('thq_kahuta', 'THQ Hospital Kahuta', 'ٹی ایچ کیو ہسپتال کہوٹہ', 'thq', 'Kahuta', 'Rawalpindi', 33.59, 73.387, '24h'),
@@ -38,20 +53,21 @@ export const FACILITIES_RAW: Facility[] = [
   // Murree district
   f('thq_kotli', 'THQ Hospital Kotli Sattian', 'ٹی ایچ کیو ہسپتال کوٹلی ستیاں', 'thq', 'Kotli Sattian', 'Murree', 33.807, 73.525, '24h'),
   f('rhc_lehtrar', 'RHC Lehtrar', 'دیہی مرکز صحت لہتراڑ', 'rhc', 'Kotli Sattian', 'Murree', 33.717, 73.446, 'day'),
-  f('thq_murree', 'THQ Hospital Murree', 'ٹی ایچ کیو ہسپتال مری', 'thq', 'Murree', 'Murree', 33.907, 73.393, '24h', true),
+  // Murree became a district; its tehsil hospital was upgraded to a district hospital.
+  f('thq_murree', 'DHQ Hospital Murree', 'ڈی ایچ کیو ہسپتال مری', 'dhq', 'Murree', 'Murree', 33.907, 73.393, '24h', true),
   f('rhc_phagwari', 'RHC Phagwari', 'دیہی مرکز صحت پھگواڑی', 'rhc', 'Murree', 'Murree', 33.965, 73.44, 'day'),
   // Taxila
-  f('thq_taxila', 'THQ Hospital Taxila', 'ٹی ایچ کیو ہسپتال ٹیکسلا', 'thq', 'Taxila', 'Rawalpindi', 33.7458, 72.7875, '24h', true),
+  f('thq_taxila', 'THQ Hospital Taxila', 'ٹی ایچ کیو ہسپتال ٹیکسلا', 'thq', 'Taxila', 'Rawalpindi', 33.74547, 72.81722, '24h', true),
   f('pvt_wah', 'Wah Valley Clinic', 'واہ ویلی کلینک', 'private', 'Taxila', 'Rawalpindi', 33.77, 72.74, 'day'),
   // Attock district
-  f('dhq_attock', 'DHQ Hospital Attock', 'ڈی ایچ کیو ہسپتال اٹک', 'dhq', 'Attock', 'Attock', 33.7667, 72.3598, '24h', true),
+  f('dhq_attock', 'DHQ Hospital Attock', 'ڈی ایچ کیو ہسپتال اٹک', 'dhq', 'Attock', 'Attock', 33.78181, 72.36001, '24h', true),
   f('thq_hazro', 'THQ Hospital Hazro', 'ٹی ایچ کیو ہسپتال حضرو', 'thq', 'Hazro', 'Attock', 33.909, 72.493, '24h'),
+  f('rhc_rangoo', 'RHC Rangoo', 'دیہی مرکز صحت رنگو', 'rhc', 'Hazro', 'Attock', 33.88, 72.45, 'day'),
   f('thq_hassan', 'THQ Hospital Hassan Abdal', 'ٹی ایچ کیو ہسپتال حسن ابدال', 'thq', 'Hassan Abdal', 'Attock', 33.8195, 72.689, '24h'),
   f('thq_fateh', 'THQ Hospital Fateh Jang', 'ٹی ایچ کیو ہسپتال فتح جنگ', 'thq', 'Fateh Jang', 'Attock', 33.568, 72.64, '24h'),
-  f('rhc_bahtar', 'RHC Bahtar', 'دیہی مرکز صحت بہتر', 'rhc', 'Fateh Jang', 'Attock', 33.69, 72.66, 'day'),
   f('thq_pindi', 'THQ Hospital Pindi Gheb', 'ٹی ایچ کیو ہسپتال پنڈی گھیب', 'thq', 'Pindi Gheb', 'Attock', 33.24, 72.266, '24h'),
-  f('thq_jand', 'THQ Hospital Jand', 'ٹی ایچ کیو ہسپتال جنڈ', 'thq', 'Jand', 'Attock', 33.43, 72.02, '24h'),
-  f('rhc_chhab', 'RHC Chhab', 'دیہی مرکز صحت چھب', 'rhc', 'Jand', 'Attock', 33.27, 72.0, 'day'),
+  f('thq_jand', 'THQ Hospital Jand', 'ٹی ایچ کیو ہسپتال جنڈ', 'thq', 'Jand', 'Attock', 33.42383, 72.00819, '24h'),
+  f('rhc_chhab', 'RHC Chabb', 'دیہی مرکز صحت چھب', 'rhc', 'Jand', 'Attock', 33.27, 72.0, 'day'),
 ];
 
 const z = (

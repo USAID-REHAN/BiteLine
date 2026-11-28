@@ -1,18 +1,34 @@
 import { describe, expect, it } from 'vitest';
-import { FIRST_AID } from './firstAid';
-import { exposureCategory, nextVisit, pepSchedule, toICS } from './rabies';
+import { FIRST_AID, NO_VACCINE_NEEDED } from './firstAid';
+import { exposureCategory, nextVisit, pepSchedule, toICS, visitsAsText } from './rabies';
 
 const day = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-describe('exposureCategory', () => {
-  it('is category 2 for a scratch with unbroken skin away from the head', () => {
-    expect(exposureCategory({ skinBroken: false, headOrNeck: false })).toBe(2);
+describe('exposureCategory (WHO)', () => {
+  it('is category 1 when the animal only touched or licked unbroken skin', () => {
+    expect(exposureCategory('touch')).toBe(1);
+  });
+  it('is category 2 for a nibble or scratch without bleeding', () => {
+    expect(exposureCategory('scratch')).toBe(2);
   });
   it('is category 3 when the skin is broken or bleeding', () => {
-    expect(exposureCategory({ skinBroken: true, headOrNeck: false })).toBe(3);
+    expect(exposureCategory('broken')).toBe(3);
   });
-  it('is category 3 for any bite to the head or neck', () => {
-    expect(exposureCategory({ skinBroken: false, headOrNeck: true })).toBe(3);
+});
+
+describe('visitsAsText', () => {
+  it('lists each remaining visit on its own line, for an SMS', () => {
+    const text = visitsAsText(pepSchedule(new Date(2026, 10, 28)).slice(1), 'en');
+    expect(text.split('\n')).toHaveLength(4);
+    expect(text).toContain('Day 3');
+    expect(text).toContain('Day 7');
+  });
+});
+
+describe('category 1 advice', () => {
+  it('is bilingual and says no vaccine is needed', () => {
+    expect(NO_VACCINE_NEEDED.some((s) => /no vaccine/i.test(s.en))).toBe(true);
+    for (const s of NO_VACCINE_NEEDED) expect(s.ur).toMatch(/[\u0600-\u06FF]/);
   });
 });
 

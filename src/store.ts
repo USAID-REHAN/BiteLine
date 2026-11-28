@@ -27,6 +27,7 @@ interface AppState {
   setFridge: (facilityId: string, ok: boolean) => void;
   setDoctor: (facilityId: string, present: boolean) => void;
   confirmCounts: (facilityId: string) => void;
+  undoLast: (facilityId: string) => void;
   startJourney: (input: W.JourneyInput) => Case;
   ackCase: (caseId: string) => void;
   resolveCase: (caseId: string, outcome: 'treated' | 'turned_away') => void;
@@ -52,6 +53,7 @@ export const useStore = create<AppState>()(
       setFridge: (id, ok) => set({ world: W.setFridge(get().world, id, ok, Date.now()) }),
       setDoctor: (id, present) => set({ world: W.setDoctor(get().world, id, present, Date.now()) }),
       confirmCounts: (id) => set({ world: W.confirmCounts(get().world, id, Date.now()) }),
+      undoLast: (id) => set({ world: W.undoLast(get().world, id, Date.now()) }),
       startJourney: (input) => {
         const result = W.startJourney(get().world, input, Date.now());
         set({ world: result.world });

@@ -1,42 +1,60 @@
-import { BadgeCheck, Check, Dog, Stethoscope, ThermometerSnowflake, TriangleAlert, Users, X } from 'lucide-react';
+import { BadgeCheck, Check, Dog, History, Stethoscope, ThermometerSnowflake, TriangleAlert, Undo2, Users, X } from 'lucide-react';
+import { reliability } from '../core/availability';
 import { ASV_VIALS_PER_COURSE, MED_LABEL, REPORT_OUT_HOURS } from '../core/constants';
-import { dataAgeHours } from '../core/ranking';
-import type { Case, Med } from '../core/types';
+import { activeReports, dataAgeHours } from '../core/ranking';
+import type { Case, FacilityKind, Med } from '../core/types';
+import { lastUndoable } from '../core/world';
 import { FACILITIES, FACILITY_BY_ID, TEHSILS } from '../data/places';
-import { formatAge, formatClock } from '../i18n';
+import { formatAge, formatClock, MED_NAME } from '../i18n';
 import { useHour, useNow, useStore } from '../store';
 import { Pill, SnakeGlyph, Stepper, Toggle } from '../ui/bits';
 import { PageBand } from '../ui/chrome';
 
-const KIND_LABEL = { teaching: 'Teaching hospital', dhq: 'District hospital', thq: 'Tehsil hospital', rhc: 'Rural health centre', private: 'Private hospital' } as const;
+const KIND_LABEL: Record<FacilityKind, string> = {
+  teaching: 'Teaching hospital', dhq: 'District hospital', thq: 'Tehsil hospital', rhc: 'Rural health centre', cantonment: 'Cantonment hospital', private: 'Private hospital',
+};
 
 function needText(c: Case): string {
   return (Object.keys(c.need) as Med[]).map((m) => `${c.need[m]} ${MED_LABEL[m].toLowerCase()}`).join(' + ');
+}
+
+/** English with the Urdu beside it: staff should not have to choose a language to do their job. */
+function Bi({ en, ur }: { en: string; ur: string }) {
+  return (
+    <span className="inline-flex flex-wrap items-baseline justify-center gap-x-2">
+      <span>{en}</span>
+      <span lang="ur" dir="rtl" className="ur-tight text-[0.92em] font-semibold opacity-80">
+        {ur}
+      </span>
+    </span>
+  );
 }
 
 /** One-tap stock updates and the heads-up list. Everything staff do here changes routing at once. */
 export default function Facility({ facilityId, onSelect }: { facilityId: string; onSelect: (id: string) => void }) {
   const facility = FACILITY_BY_ID[facilityId] ?? FACILITIES[0];
   const id = facility.id;
-  const state = useStore((s) => s.world.states[id]);
-  const cases = useStore((s) => s.world.cases);
-  const holds = useStore((s) => s.world.holds);
-  const { adjustStock, setFridge, setDoctor, confirmCounts, ackCase, resolveCase } = useStore.getState();
+  const world = useStore((s) => s.world);
+  const state = world.states[id];
+  const { adjustStock, setFridge, setDoctor, confirmCounts, ackCase, resolveCase, undoLast } = useStore.getState();
   const now = useNow(10_000);
   const hour = useHour();
 
-  const mine = cases.filter((c) => c.facilityId === id);
+  const mine = world.cases.filter((c) => c.facilityId === id);
   const open = mine.filter((c) => c.status === 'enroute' || c.status === 'ack');
-  const closed = mine.filter((c) => c.status === 'treated' || c.status === 'turned_away').slice(0, 4);
-  const heldFor = (med: Med) => holds.filter((h) => h.facilityId === id && h.med === med && h.expiresAt > now).reduce((sum, h) => sum + h.units, 0);
+  const heldFor = (med: Med) => world.holds.filter((h) => h.facilityId === id && h.med === med && h.expiresAt > now).reduce((sum, h) => sum + h.units, 0);
+  const log = world.log.filter((l) => l.facilityId === id).slice(0, 8);
+  const undoable = lastUndoable(world, id, now);
 
   const age = dataAgeHours(state, now);
   const reports = (Object.keys(state.reportedOut) as Med[]).filter((m) => {
     const at = state.reportedOut[m]!;
     return at > state.updatedAt && now - at < REPORT_OUT_HOURS * 3_600_000;
   });
+  const blocked = reports.some((m) => activeReports(state, m, now) >= 2);
   const dayOnly = facility.doctor === 'day';
   const closedNow = dayOnly && (hour < 8 || hour >= 20);
+  const answered = state.trust.ok + state.trust.bad;
 
   const tile = (med: Med): { hint: string; tone: 'ok' | 'warn' | 'empty' } => {
     const qty = state.stock[med];
@@ -71,6 +89,8 @@ export default function Facility({ facilityId, onSelect }: { facilityId: string;
               <span className={`flex items-center gap-1.5 ${dayOnly ? 'text-amber' : ''}`}>
                 <Stethoscope size={15} /> {dayOnly ? 'Doctor 8 am to 8 pm' : 'Doctor day and night'}
               </span>
+              {facility.checked === 'unverified' && <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[13px] text-amber ring-1 ring-amber/50 ring-inset">Name and location not yet verified</span>}
+              {facility.checked === 'fictional' && <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[13px] text-white/80 ring-1 ring-white/25 ring-inset">Fictional facility</span>}
             </p>
           </div>
           <label className="grid gap-1.5 text-[13.5px] font-bold text-white/70">
@@ -92,11 +112,17 @@ export default function Facility({ facilityId, onSelect }: { facilityId: string;
 
       <main className="mx-auto max-w-[1240px] px-5 py-7 sm:px-8">
         {reports.length > 0 && (
-          <div className="mb-6 flex items-start gap-3 rounded-2xl bg-rescue-soft px-5 py-4 ring-1 ring-rescue/30 ring-inset">
-            <TriangleAlert size={22} className="mt-0.5 shrink-0 text-rescue-deep" />
+          <div className={`mb-6 flex items-start gap-3 rounded-2xl px-5 py-4 ring-1 ring-inset ${blocked ? 'bg-rescue-soft ring-rescue/30' : 'bg-amber-soft ring-amber/40'}`}>
+            <TriangleAlert size={22} className={`mt-0.5 shrink-0 ${blocked ? 'text-rescue-deep' : 'text-amber-deep'}`} />
             <div>
-              <p className="text-[17px] font-bold text-rescue-deep">A patient reported no {reports.map((m) => MED_LABEL[m].toLowerCase()).join(' or ')} here</p>
-              <p className="text-[15px] text-ink">Families are being sent elsewhere until you check the shelf and confirm your counts.</p>
+              <p className={`text-[17px] font-bold ${blocked ? 'text-rescue-deep' : 'text-ink'}`}>
+                {blocked ? 'Two patients' : 'A patient'} reported no {reports.map((m) => MED_LABEL[m].toLowerCase()).join(' or ')} here
+              </p>
+              <p className="text-[15px] text-ink">
+                {blocked
+                  ? 'Families are being sent elsewhere until you check the shelf and confirm your counts.'
+                  : 'Families are being asked to check before they come. Look at the shelf and confirm your counts to clear this.'}
+              </p>
             </div>
           </div>
         )}
@@ -112,10 +138,22 @@ export default function Facility({ facilityId, onSelect }: { facilityId: string;
             </div>
 
             <div className="mt-4 grid gap-4 md:grid-cols-3">
-              <Stepper label={MED_LABEL.asv} {...tile('asv')} value={state.stock.asv} onStep={(d) => adjustStock(id, 'asv', d)} bigStep={ASV_VIALS_PER_COURSE} flashKey={`asv-${state.stock.asv}`} />
-              <Stepper label={MED_LABEL.arv} {...tile('arv')} value={state.stock.arv} onStep={(d) => adjustStock(id, 'arv', d)} flashKey={`arv-${state.stock.arv}`} />
-              <Stepper label={MED_LABEL.rig} {...tile('rig')} value={state.stock.rig} onStep={(d) => adjustStock(id, 'rig', d)} flashKey={`rig-${state.stock.rig}`} />
+              <Stepper label={MED_LABEL.asv} sub={MED_NAME.asv.ur} {...tile('asv')} value={state.stock.asv} onStep={(d) => adjustStock(id, 'asv', d)} bigStep={ASV_VIALS_PER_COURSE} flashKey={`asv-${state.stock.asv}`} />
+              <Stepper label={MED_LABEL.arv} sub={MED_NAME.arv.ur} {...tile('arv')} value={state.stock.arv} onStep={(d) => adjustStock(id, 'arv', d)} flashKey={`arv-${state.stock.arv}`} />
+              <Stepper label={MED_LABEL.rig} sub={MED_NAME.rig.ur} {...tile('rig')} value={state.stock.rig} onStep={(d) => adjustStock(id, 'rig', d)} flashKey={`rig-${state.stock.rig}`} />
             </div>
+
+            {undoable && (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-ink px-5 py-3 text-white">
+                <p className="text-[15.5px] font-semibold">
+                  Changed: {undoable.text}. <span className="text-white/70">Wrong tap?</span>
+                </p>
+                <button type="button" onClick={() => undoLast(id)} className="btn btn-light !min-h-10 !px-4 !text-[15px]">
+                  <Undo2 size={17} />
+                  <Bi en="Undo" ur="واپس لیں" />
+                </button>
+              </div>
+            )}
 
             <div className={`mt-4 flex flex-wrap items-center justify-between gap-4 rounded-2xl px-5 py-4 ${freshTone === 'ok' ? 'bg-sign-tint ring-1 ring-sign-soft ring-inset' : 'bg-amber-soft'}`}>
               <div className="min-w-0">
@@ -128,7 +166,7 @@ export default function Facility({ facilityId, onSelect }: { facilityId: string;
               </div>
               <button type="button" onClick={() => confirmCounts(id)} className="btn btn-primary shrink-0">
                 <BadgeCheck size={20} />
-                Counts are correct
+                <Bi en="Counts are correct" ur="گنتی درست ہے" />
               </button>
             </div>
 
@@ -151,6 +189,13 @@ export default function Facility({ facilityId, onSelect }: { facilityId: string;
                 offText={closedNow ? 'Closed at this hour' : 'Away: patients sent elsewhere'}
               />
             </div>
+
+            {answered > 0 && (
+              <p className="mt-4 rounded-2xl bg-white px-5 py-3 text-[15px] text-ink-2 ring-1 ring-line ring-inset">
+                Patients have checked your counts <strong className="text-ink">{answered}</strong> time{answered === 1 ? '' : 's'}: {state.trust.ok} found the medicine, {state.trust.bad} did not. Your reliability score is{' '}
+                <strong className="text-ink">{Math.round(reliability(state.trust) * 100)}%</strong>, and it decides how early families are sent to you.
+              </p>
+            )}
           </section>
 
           <section className="min-w-0">
@@ -198,7 +243,7 @@ export default function Facility({ facilityId, onSelect }: { facilityId: string;
                       <div className="mt-4 grid gap-2">
                         {c.status === 'enroute' ? (
                           <button type="button" onClick={() => ackCase(c.id)} className="btn btn-dark">
-                            Tell them we are ready
+                            <Bi en="Tell them we are ready" ur="ہم تیار ہیں" />
                           </button>
                         ) : (
                           <p className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-sign-tint text-[15.5px] font-bold text-sign-deep">
@@ -206,11 +251,13 @@ export default function Facility({ facilityId, onSelect }: { facilityId: string;
                           </p>
                         )}
                         <div className="grid grid-cols-2 gap-2">
-                          <button type="button" onClick={() => resolveCase(c.id, 'treated')} className="btn btn-quiet !border-sign !text-sign">
-                            <Check size={17} strokeWidth={3} /> Treated
+                          <button type="button" onClick={() => resolveCase(c.id, 'treated')} className="btn btn-quiet !border-sign !px-2 !text-sign">
+                            <Check size={17} strokeWidth={3} className="shrink-0" />
+                            <Bi en="Treated" ur="علاج ہو گیا" />
                           </button>
-                          <button type="button" onClick={() => resolveCase(c.id, 'turned_away')} className="btn btn-quiet">
-                            Could not treat
+                          <button type="button" onClick={() => resolveCase(c.id, 'turned_away')} className="btn btn-quiet !px-2">
+                            <X size={17} strokeWidth={3} className="shrink-0" />
+                            <Bi en="Could not treat" ur="علاج نہ ہو سکا" />
                           </button>
                         </div>
                       </div>
@@ -220,28 +267,23 @@ export default function Facility({ facilityId, onSelect }: { facilityId: string;
               </ul>
             )}
 
-            {closed.length > 0 && (
-              <>
-                <h3 className="mt-7 text-[15px] font-bold text-ink-3">Earlier today</h3>
-                <ul className="mt-2 divide-y divide-line rounded-2xl bg-white ring-1 ring-line ring-inset">
-                  {closed.map((c) => (
-                    <li key={c.id} className="flex items-center justify-between gap-3 px-4 py-3 text-[15px] text-ink-2">
-                      <span>
-                        {c.bite === 'snake' ? 'Snake bite' : 'Dog bite'}, {c.patients} patient{c.patients === 1 ? '' : 's'}, {formatClock(c.createdAt)}
-                      </span>
-                      {c.status === 'treated' ? (
-                        <Pill tone="ok" icon={<Check size={13} strokeWidth={3} />}>
-                          Treated
-                        </Pill>
-                      ) : (
-                        <Pill tone="bad" icon={<X size={13} strokeWidth={3} />}>
-                          Could not treat
-                        </Pill>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </>
+            <h3 className="mt-8 flex items-center gap-2 text-[17px] font-extrabold text-ink">
+              <History size={18} className="text-ink-3" /> Activity record
+            </h3>
+            {log.length === 0 ? (
+              <p className="mt-2 text-[14.5px] text-ink-3">Every change made here is recorded with its time, and the last stock change can be undone for ten minutes.</p>
+            ) : (
+              <ul className="mt-2 divide-y divide-line rounded-2xl bg-white ring-1 ring-line ring-inset">
+                {log.map((l) => (
+                  <li key={l.id} className="flex items-baseline justify-between gap-3 px-4 py-2.5 text-[14.5px]">
+                    <span className={l.undone ? 'text-ink-3 line-through' : 'text-ink'}>
+                      {l.text}
+                      {l.undone && <span className="ms-2 no-underline">(undone)</span>}
+                    </span>
+                    <span className="shrink-0 tabular-nums text-ink-3">{formatClock(l.at)}</span>
+                  </li>
+                ))}
+              </ul>
             )}
           </section>
         </div>

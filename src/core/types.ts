@@ -4,7 +4,7 @@ export type Bite = 'snake' | 'dog';
 export type Lang = 'ur' | 'en';
 export type Need = Partial<Record<Med, number>>;
 export type Terrain = 'urban' | 'agri' | 'hill';
-export type FacilityKind = 'teaching' | 'dhq' | 'thq' | 'rhc' | 'private';
+export type FacilityKind = 'teaching' | 'dhq' | 'thq' | 'rhc' | 'cantonment' | 'private';
 
 export interface LatLng {
   lat: number;
@@ -16,15 +16,18 @@ export interface Facility extends LatLng {
   name: string;
   nameUr: string;
   kind: FacilityKind;
-  sector: 'public' | 'private';
+  /** 'public' means run by the provincial health department. A cantonment hospital is neither that nor private. */
+  sector: 'public' | 'cantonment' | 'private';
   district: string;
   tehsil: string;
-  /** Placeholder number in the demo. */
+  /** Emergency desk number. Empty in the demo: no real numbers are stored. */
   phone: string;
   /** '24h' = a doctor is on duty day and night; 'day' = 08:00 to 20:00 only. */
   doctor: '24h' | 'day';
   /** A busy rabies treatment centre, suitable as a vaccine hub. */
   rabiesCentre: boolean;
+  /** How the facility's existence and position were checked. See src/data/places.raw.ts. */
+  checked: 'map' | 'report' | 'unverified' | 'fictional';
 }
 
 /** Everything facility staff can change with one tap. */
@@ -39,8 +42,25 @@ export interface FacilityState {
   updatedAt: number;
   /** Last time a patient confirmed they were treated here, epoch ms. */
   verifiedAt: number | null;
-  /** When a patient reported the medicine was not there, epoch ms per medicine. */
+  /** When a patient last reported the medicine was not there, epoch ms per medicine. */
   reportedOut: Partial<Record<Med, number>>;
+  /** How many patients have reported it missing since staff last confirmed. Two are needed to block. */
+  reports: Partial<Record<Med, number>>;
+  /** This facility's record with patients: confirmations against contradictions. Feeds the availability model. */
+  trust: { ok: number; bad: number };
+}
+
+/** One line of the activity record: what changed, and whether it can be undone. */
+export interface LogEntry {
+  id: string;
+  at: number;
+  facilityId: string;
+  kind: 'stock' | 'fridge' | 'doctor' | 'confirm' | 'transfer' | 'treated' | 'turned_away';
+  text: string;
+  /** For stock changes: what to reverse. */
+  med?: Med;
+  delta?: number;
+  undone?: boolean;
 }
 
 /** Stock set aside for a patient who is on the way. */

@@ -1,0 +1,24 @@
+{
+ "weights": [
+  0.8934,
+  0.7828,
+  -1.1847,
+  -1.9979
+ ],
+ "featureNames": [
+  "bias",
+  "ln(stock depth)",
+  "ln(days since report)",
+  "expected use since report / depth"
+ ],
+ "trainedOn": 60000,
+ "testedOn": 20000,
+ "accuracy": 0.773,
+ "brier": 0.1499,
+ "assumptions": {
+  "unrecordedEventsPerDay": 0.3,
+  "maxDays": 5
+ },
+ "source": "simulated stock histories",
+ "generatedAt": "2026-11-28"
+}

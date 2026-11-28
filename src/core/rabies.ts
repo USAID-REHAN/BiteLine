@@ -2,12 +2,22 @@ import { PEP_DAYS } from './constants';
 import type { Lang } from './types';
 
 /**
- * WHO exposure categories for a dog bite, reduced to two questions.
- * Category 2: vaccine only. Category 3: vaccine and the antibody shot (immunoglobulin).
- * (Category 1, touching or licks on intact skin, needs washing only and never reaches this flow.)
+ * What happened, in the three kinds WHO's exposure categories turn on.
+ *   touch    the animal touched or licked skin that was not broken
+ *   scratch  a nibble or scratch with no bleeding
+ *   broken   skin broken or bleeding, or saliva on a wound, the eyes or the mouth
  */
-export function exposureCategory(a: { skinBroken: boolean; headOrNeck: boolean }): 2 | 3 {
-  return a.skinBroken || a.headOrNeck ? 3 : 2;
+export type Exposure = 'touch' | 'scratch' | 'broken';
+
+/**
+ * WHO exposure category.
+ *   I    wash the skin; no vaccine
+ *   II   wash the wound and vaccinate
+ *   III  wash, vaccinate, and give the antibody shot (immunoglobulin)
+ * Source: WHO rabies fact sheet. The category depends on the kind of contact, not where on the body.
+ */
+export function exposureCategory(exposure: Exposure): 1 | 2 | 3 {
+  return exposure === 'broken' ? 3 : exposure === 'scratch' ? 2 : 1;
 }
 
 export interface Visit {
@@ -15,7 +25,7 @@ export interface Visit {
   date: Date;
 }
 
-/** The three visits of the one-week regimen, counted from the day of the first dose. */
+/** The three visits of WHO's one-week regimen (days 0, 3 and 7), counted from the first dose. */
 export function pepSchedule(day0: Date): Visit[] {
   return PEP_DAYS.map((day) => ({
     day,
@@ -58,4 +68,13 @@ export function toICS(visits: Visit[], lang: Lang): string {
   }
   lines.push('END:VCALENDAR');
   return lines.join('\r\n') + '\r\n';
+}
+
+/** The visit dates as a short text, for sending by SMS or WhatsApp to whoever will remember. */
+export function visitsAsText(visits: Visit[], lang: Lang): string {
+  const fmt = (d: Date) => d.toLocaleDateString(lang === 'ur' ? 'ur-PK' : 'en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  const head = lang === 'ur' ? 'ریبیز ویکسین کے باقی دورے:' : 'Rabies vaccine visits still to go:';
+  const tail = lang === 'ur' ? 'کورس مکمل کرنا ضروری ہے۔' : 'The course only protects when it is complete.';
+  const dayWord = lang === 'ur' ? 'دن' : 'Day';
+  return [head, ...visits.map((v) => `${dayWord} ${v.day}: ${fmt(v.date)}`), tail].join('\n');
 }

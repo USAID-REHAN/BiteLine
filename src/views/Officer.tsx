@@ -1,11 +1,14 @@
 import {
-  ArrowRight, Check, CloudRain, Download, FlaskConical, Play, Scale, Snowflake, Stethoscope, TriangleAlert, Truck, X,
+  ArrowRight, Check, CloudRain, Download, FlaskConical, Play, Scale, Snowflake, Stethoscope, TrendingDown, TriangleAlert, Truck, X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { AVAILABILITY_MODEL, availabilityProbability, reliability } from '../core/availability';
 import { ASV_VIALS_PER_COURSE, FAIR_SHARE_SLACK, MED_LABEL } from '../core/constants';
 import { annualCourses, regionCourses } from '../core/demand';
+import { forecastStockout, usageHistory, type StockoutForecast } from '../core/forecast';
 import { zoneToFacilityMin } from '../core/geo';
 import { loadSolver, resetSolver } from '../core/highsBrowser';
+import { INTAKE_MODEL, understand } from '../core/intake';
 import { evaluatePlacement, solvePlan, type Exclusion, type PlanInput, type PlanResult } from '../core/optimizer';
 import { dataAgeHours } from '../core/ranking';
 import {
@@ -14,7 +17,7 @@ import {
 } from '../core/region';
 import { vialsPerPatient, type SimOutcome } from '../core/simulate';
 import { buildAlerts, targetVials, type Alert, type Transfer } from '../core/transfers';
-import type { FacilityState } from '../core/types';
+import type { Facility, FacilityState, Med } from '../core/types';
 import { FACILITIES, FACILITY_BY_ID, TEHSILS, TRAVEL_SOURCE, ZONES, ZONE_BY_ID } from '../data/places';
 import { formatAge } from '../i18n';
 import { useNow, useStore } from '../store';
@@ -23,12 +26,12 @@ import { GapBar, OutcomeBar, OutcomeLegend } from '../ui/charts';
 import { PageBand } from '../ui/chrome';
 import RegionMap, { type MapDot, type MapLine } from '../ui/RegionMap';
 
-type Tab = 'today' | 'plan' | 'stock' | 'evidence';
+type Tab = 'today' | 'plan' | 'stock' | 'evidence' | 'ai';
 
 const EXCLUDED_TEXT: Record<Exclusion, string> = {
   no_24h_doctor: 'no doctor at night',
   fridge: 'fridge not working',
-  private: 'private, not a public store',
+  private: 'not a provincial government store',
 };
 
 const fmt1 = (n: number) => (Math.round(n * 10) / 10).toLocaleString();
@@ -122,6 +125,7 @@ export default function Officer() {
     { id: 'plan', label: 'Smart plan' },
     { id: 'stock', label: 'Stock' },
     { id: 'evidence', label: 'Evidence' },
+    { id: 'ai', label: 'Where AI helps' },
   ];
 
   return (
@@ -184,6 +188,7 @@ export default function Officer() {
             )}
             {tab === 'stock' && <Stock states={states} now={now} input={input} />}
             {tab === 'evidence' && <Evidence states={states} monsoon={monsoon} />}
+            {tab === 'ai' && <AiPage states={states} />}
           </div>
         </div>
 
@@ -298,6 +303,8 @@ function Today({ alerts, states, plan, monsoon }: { alerts: Alert[]; states: Rec
           </ul>
         )}
       </Section>
+
+      <Forecasts states={states} />
 
       <Section
         title="Antivenom need and stock by tehsil"
@@ -602,7 +609,10 @@ function Stock({ states, now, input }: { states: Record<string, FacilityState>; 
                       {!s.fridgeOk && <Pill tone="bad" icon={<Snowflake size={13} />}>Fridge down</Pill>}
                       {f.doctor === 'day' && <Pill tone="warn" icon={<Stethoscope size={13} />}>Day only</Pill>}
                       {under && <Pill tone="warn">Under one course</Pill>}
-                      {f.sector === 'private' && <Pill tone="mute">Private</Pill>}
+                      {f.sector === 'private' && <Pill tone="mute">Fictional</Pill>}
+                      {f.sector === 'cantonment' && <Pill tone="mute">Cantonment</Pill>}
+                      {f.checked === 'unverified' && <Pill tone="warn">Location unverified</Pill>}
+                      {s.trust.bad > 0 && <Pill tone="bad">{s.trust.bad} patient report{s.trust.bad === 1 ? '' : 's'}</Pill>}
                       {s.fridgeOk && f.doctor === '24h' && f.sector === 'public' && !under && <Pill tone="ok" icon={<Check size={13} strokeWidth={3} />}>Ready</Pill>}
                     </div>
                   </td>
@@ -732,6 +742,183 @@ function Evidence({ states, monsoon }: { states: Record<string, FacilityState>; 
           <strong className="text-ink">{Math.round((1 - hub[2].vialsPerYear / hub[0].vialsPerYear) * 100)}%</strong> of vials while trips get{' '}
           <strong className="text-ink">{Math.round(hub[2].avgTravelMin - hub[0].avgTravelMin)} minutes</strong> longer. The waste is at the quietest clinics, and that is where referral to a hub pays.
         </p>
+      </Section>
+    </>
+  );
+}
+
+/* -------------------------------------------------------------- forecast */
+
+function Spark({ history }: { history: number[] }) {
+  const days = history.slice(-14);
+  const max = Math.max(1, ...days);
+  return (
+    <svg width={14 * 6} height={24} role="img" aria-label="Vials used on each of the last 14 days" className="shrink-0">
+      {days.map((v, i) => {
+        const h = Math.max(2, (v / max) * 22);
+        return <rect key={i} x={i * 6} y={24 - h} width={4} height={h} rx={1} fill={i === days.length - 1 ? '#0a5c3a' : '#c9d2cd'} />;
+      })}
+    </svg>
+  );
+}
+
+/** AI forecast: which shelves empty first if nothing changes. */
+function Forecasts({ states }: { states: Record<string, FacilityState> }) {
+  const rows = useMemo(() => {
+    const out: { f: Facility; med: Med; history: number[]; fc: StockoutForecast }[] = [];
+    for (const f of FACILITIES) {
+      for (const med of ['arv', 'rig'] as Med[]) {
+        const history = usageHistory(f.id, f.kind, med);
+        const fc = forecastStockout(states[f.id].stock[med], history);
+        if (fc && states[f.id].stock[med] > 0 && fc.days <= 10) out.push({ f, med, history, fc });
+      }
+    }
+    return out.sort((a, b) => a.fc.days - b.fc.days).slice(0, 6);
+  }, [states]);
+
+  return (
+    <Section
+      title="Likely to run out first"
+      aside={
+        <Pill tone="cold" icon={<TrendingDown size={14} />}>
+          AI forecast
+        </Pill>
+      }
+    >
+      {rows.length === 0 ? (
+        <p className="text-[15.5px] text-ink-2">No facility is forecast to run out of vaccine or antibody shots within ten days.</p>
+      ) : (
+        <ul className="divide-y divide-line">
+          {rows.map(({ f, med, history, fc }) => (
+            <li key={`${f.id}-${med}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5">
+              <div className="min-w-0 flex-1">
+                <p className="text-[15.5px] font-bold text-ink">{f.name}</p>
+                <p className="text-[14px] text-ink-2">
+                  {MED_LABEL[med]}: {states[f.id].stock[med]} left, using about {fc.perDay.toFixed(1)} a day
+                </p>
+              </div>
+              <Spark history={history} />
+              <p className="min-w-[132px] text-end">
+                <span className={`text-[19px] font-extrabold tabular-nums ${fc.days < 4 ? 'text-rescue-deep' : 'text-ink'}`}>{fc.days < 1 ? 'today' : `${Math.round(fc.days)} day${Math.round(fc.days) === 1 ? '' : 's'}`}</span>
+                <span className="block text-[13px] text-ink-3">
+                  between {Math.max(0, Math.floor(fc.low))} and {Math.ceil(fc.high)}
+                </span>
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="mt-3">
+        <More label="How this is forecast">
+          Each facility's daily use over the last 30 days is smoothed so that recent days count most; stock divided by that rate gives the days left, and the range comes from how much its daily use varies. In this demo the 30-day history is generated, because no real usage has been logged yet. The grey bars show the last 14 days.
+        </More>
+      </div>
+    </Section>
+  );
+}
+
+/* -------------------------------------------------------------------- AI */
+
+function Stat({ value, label }: { value: string; label: string }) {
+  return (
+    <div className="rounded-xl bg-page px-4 py-3">
+      <p className="text-[24px] leading-none font-extrabold tracking-tight tabular-nums text-ink">{value}</p>
+      <p className="mt-1.5 text-[13.5px] leading-snug text-ink-2">{label}</p>
+    </div>
+  );
+}
+
+/** Where AI is used, how well each model does, and where it is deliberately kept out. */
+function AiPage({ states }: { states: Record<string, FacilityState> }) {
+  const [text, setText] = useState('mere bete ko kuttay ne kaat liya hai, khoon nikal raha hai');
+  const read = understand(text);
+  const learned = FACILITIES.filter((f) => states[f.id].trust.ok + states[f.id].trust.bad > 0);
+  const p = (hours: number) => `${Math.round(availabilityProbability(3, hours) * 100)}%`;
+
+  return (
+    <>
+      <Section title="Three models help. None of them treats anyone.">
+        <p className="text-[15.5px] leading-relaxed text-ink-2">
+          AI does the parts that need judgement under uncertainty: understanding messy language, estimating whether a count can still be trusted, and warning before a shelf empties. First aid, the hard safety rules and the placement plan are fixed or exact, so every decision can be explained.
+        </p>
+      </Section>
+
+      <Section title="1. Understands what people say or type" aside={<Pill tone="cold">Runs on the phone, offline</Pill>}>
+        <p className="text-[15.5px] leading-relaxed text-ink-2">
+          A text classifier reads Urdu script, Roman Urdu, English and Punjabi and fills in the first form. The person sees what it understood and corrects it before anything else happens.
+        </p>
+        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+          <Stat value={`${INTAKE_MODEL.heldOut.biteCorrect}/${INTAKE_MODEL.heldOut.sentences}`} label="bite type right on hand-written sentences it never saw" />
+          <Stat value={`${INTAKE_MODEL.heldOut.exposureCorrect}/${INTAKE_MODEL.heldOut.exposureSentences}`} label="skin broken or not, on the same unseen sentences" />
+          <Stat value={INTAKE_MODEL.trainedOn.toLocaleString()} label="training sentences, generated from our own phrase lists" />
+        </div>
+        <label className="mt-4 block text-[15px] font-bold text-ink">
+          Try it
+          <input value={text} onChange={(e) => setText(e.target.value)} className="field mt-1.5 !font-medium" placeholder="Type a sentence in any of the four" />
+        </label>
+        <p className="mt-2.5 flex flex-wrap items-center gap-2 text-[15px] text-ink-2">
+          {read.bite ? (
+            <>
+              <Pill tone="ok">{read.bite === 'snake' ? 'Snake bite' : 'Dog bite'}</Pill>
+              <Pill tone="mute">
+                {read.patients} patient{read.patients === 1 ? '' : 's'}
+              </Pill>
+              {read.bite === 'dog' && <Pill tone="mute">{read.exposure === 'broken' ? 'Skin broken' : read.exposure === 'scratch' ? 'Scratch, no bleeding' : 'Skin: not said'}</Pill>}
+              <span>{Math.round(read.confidence * 100)}% sure</span>
+            </>
+          ) : (
+            <Pill tone="warn">Not sure: the person chooses with the buttons</Pill>
+          )}
+        </p>
+        <div className="mt-3">
+          <More label="Limits">
+            The test sentences were written by the same team that wrote the training phrases, so real users will be messier than this score suggests. Below 60% confidence the model says nothing and the person uses the two buttons.
+          </More>
+        </div>
+      </Section>
+
+      <Section title="2. Estimates whether the medicine is really there" aside={<Pill tone="cold">Learns from patients</Pill>}>
+        <p className="text-[15.5px] leading-relaxed text-ink-2">
+          A stock count is a claim that ages. This model turns a count's age, the depth of stock and how fast the facility uses the medicine into a probability, which the ranking then weighs against travel time. Each time a patient confirms being treated, or reports the medicine missing, that facility's reliability moves.
+        </p>
+        <div className="mt-4 grid gap-3 sm:grid-cols-4">
+          <Stat value={p(1)} label="count confirmed 1 hour ago" />
+          <Stat value={p(24)} label="1 day ago" />
+          <Stat value={p(60)} label="2.5 days ago" />
+          <Stat value={p(96)} label="4 days ago" />
+        </div>
+        <p className="mt-3 text-[14.5px] text-ink-2">
+          {learned.length === 0
+            ? 'No patient has confirmed or contradicted a count in this session yet. Finish a journey in the helper view and watch a facility appear here.'
+            : 'Learned in this session: '}
+          {learned.map((f, i) => (
+            <span key={f.id}>
+              {i > 0 && '; '}
+              <strong className="text-ink">{f.name}</strong> {Math.round(reliability(states[f.id].trust) * 100)}% reliable ({states[f.id].trust.ok} confirmed, {states[f.id].trust.bad} contradicted)
+            </span>
+          ))}
+          {learned.length > 0 && '.'}
+        </p>
+        <div className="mt-3">
+          <More label="How it was trained, and its limits">
+            A logistic regression with four inputs, fitted to {AVAILABILITY_MODEL.trainedOn.toLocaleString()} simulated stock histories and tested on {AVAILABILITY_MODEL.testedOn.toLocaleString()} more (accuracy {Math.round(AVAILABILITY_MODEL.accuracy * 100)}%, Brier score {AVAILABILITY_MODEL.brier}). There is no real history yet, so the simulation's rates are our assumptions; a pilot would retrain it on logged patient confirmations. Two patient reports block a facility by a fixed rule, not by the model.
+          </More>
+        </div>
+      </Section>
+
+      <Section title="3. Warns before a shelf empties" aside={<Pill tone="cold">On the Today tab</Pill>}>
+        <p className="text-[15.5px] leading-relaxed text-ink-2">
+          Exponential smoothing over each facility's daily use gives days of stock left, with a range. It ranks the warnings; an officer decides what to move. The same usage rate feeds model 2, so a busy centre's old count is trusted less than a quiet one's.
+        </p>
+      </Section>
+
+      <Section title="What AI is not allowed to do">
+        <ul className="grid gap-2.5 text-[15.5px] text-ink">
+          <Rule icon={<X size={16} strokeWidth={3} />}>Write or change first-aid advice. That text is fixed and comes from WHO guidance.</Rule>
+          <Rule icon={<X size={16} strokeWidth={3} />}>Send anyone to a place with no stock, no doctor on duty or a failed fridge. Those limits are rules.</Rule>
+          <Rule icon={<X size={16} strokeWidth={3} />}>Decide where antivenom is stored. That is an exact optimisation with stated rules.</Rule>
+          <Rule icon={<X size={16} strokeWidth={3} />}>Act without a person seeing it. What the intake model understood is shown and confirmed first.</Rule>
+        </ul>
       </Section>
     </>
   );

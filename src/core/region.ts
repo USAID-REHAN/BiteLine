@@ -100,7 +100,7 @@ export function compareStrategies(
   };
 }
 
-const SIZE_ORDER = ['teaching', 'dhq', 'thq', 'rhc', 'private'];
+const SIZE_ORDER = ['teaching', 'dhq', 'thq', 'rhc', 'cantonment', 'private'];
 
 /** Vaccine use as vaccination is concentrated into fewer centres, largest facilities first. */
 export function vaccineHubRows(counts: number[]): HubRow[] {

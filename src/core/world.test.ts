@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { STATE_VERSION } from './constants';
 import {
-  activeHolds, adjustStock, applyTransfers, confirmCounts, hydrate, reportOut, resolveCase, seedWorld, setFridge, startJourney,
+  activeHolds, adjustStock, applyTransfers, confirmCounts, hydrate, lastUndoable, reportOut, resolveCase, seedWorld, setFridge, startJourney, undoLast,
 } from './world';
 
 const NOW = Date.UTC(2026, 10, 28, 9, 0, 0);
@@ -115,5 +115,78 @@ describe('hydrate', () => {
     expect(totalOf(hydrate('not an object', NOW), 'asv')).toBe(498);
     expect(totalOf(hydrate(null, NOW), 'asv')).toBe(498);
     expect(totalOf(hydrate({ version: STATE_VERSION }, NOW), 'asv')).toBe(498);
+  });
+});
+
+describe('undo', () => {
+  it('reverses the last stock change with one tap', () => {
+    const wrong = adjustStock(seedWorld(NOW), 'hfh', 'asv', -10, NOW + MIN);
+    expect(lastUndoable(wrong, 'hfh', NOW + 2 * MIN)).toMatchObject({ med: 'asv', delta: -10 });
+    const fixed = undoLast(wrong, 'hfh', NOW + 2 * MIN);
+    expect(fixed.states.hfh.stock.asv).toBe(150);
+    expect(lastUndoable(fixed, 'hfh', NOW + 2 * MIN)).toBeNull();
+  });
+  it('is no longer offered after ten minutes', () => {
+    const w = adjustStock(seedWorld(NOW), 'hfh', 'asv', -10, NOW);
+    expect(lastUndoable(w, 'hfh', NOW + 11 * MIN)).toBeNull();
+    expect(undoLast(w, 'hfh', NOW + 11 * MIN).states.hfh.stock.asv).toBe(140);
+  });
+  it('has nothing to undo before any change, or at another facility', () => {
+    expect(lastUndoable(seedWorld(NOW), 'hfh', NOW)).toBeNull();
+    const w = adjustStock(seedWorld(NOW), 'hfh', 'asv', -10, NOW);
+    expect(lastUndoable(w, 'bbh', NOW + MIN)).toBeNull();
+  });
+  it('undoes only what was actually applied when a count hit zero', () => {
+    const w = adjustStock(seedWorld(NOW), 'thq_taxila', 'asv', -500, NOW);
+    expect(undoLast(w, 'thq_taxila', NOW + MIN).states.thq_taxila.stock.asv).toBe(20);
+  });
+});
+
+describe('activity record', () => {
+  it('keeps the newest change first, with what happened', () => {
+    let w = adjustStock(seedWorld(NOW), 'hfh', 'arv', 5, NOW + MIN);
+    w = setFridge(w, 'hfh', false, NOW + 2 * MIN);
+    w = confirmCounts(w, 'hfh', NOW + 3 * MIN);
+    expect(w.log.map((l) => l.kind)).toEqual(['confirm', 'fridge', 'stock']);
+    expect(w.log[2].text).toContain('+5');
+  });
+  it('does not record a tap that changed nothing', () => {
+    const w = adjustStock(seedWorld(NOW), 'cgh', 'asv', -1, NOW);
+    expect(w.log).toHaveLength(0);
+  });
+});
+
+describe('learning from patients', () => {
+  const go = (w: ReturnType<typeof seedWorld>, at: number) => startJourney(w, { facilityId: 'dhq_rwp', bite: 'dog', patients: 1, category: 2, etaMin: 10 }, at);
+
+  it('counts one report, then two, and lowers the facility each time', () => {
+    const first = go(seedWorld(NOW), NOW);
+    const afterOne = resolveCase(first.world, first.case.id, 'turned_away', NOW + 10 * MIN);
+    expect(afterOne.states.dhq_rwp.reports).toEqual({ arv: 1 });
+    expect(afterOne.states.dhq_rwp.trust).toEqual({ ok: 0, bad: 1 });
+
+    const second = go(afterOne, NOW + 20 * MIN);
+    const afterTwo = resolveCase(second.world, second.case.id, 'turned_away', NOW + 30 * MIN);
+    expect(afterTwo.states.dhq_rwp.reports).toEqual({ arv: 2 });
+    expect(afterTwo.states.dhq_rwp.trust.bad).toBe(2);
+  });
+
+  it('raises the facility when a patient is treated', () => {
+    const j = go(seedWorld(NOW), NOW);
+    expect(resolveCase(j.world, j.case.id, 'treated', NOW + 10 * MIN).states.dhq_rwp.trust).toEqual({ ok: 1, bad: 0 });
+  });
+
+  it('cannot be resolved twice', () => {
+    const j = go(seedWorld(NOW), NOW);
+    const once = resolveCase(j.world, j.case.id, 'treated', NOW + 10 * MIN);
+    expect(resolveCase(once, j.case.id, 'turned_away', NOW + 11 * MIN)).toBe(once);
+  });
+
+  it('treats staff changing a count as their answer to the reports', () => {
+    const reported = reportOut(reportOut(seedWorld(NOW), 'hfh', 'asv', NOW + MIN), 'hfh', 'asv', NOW + 2 * MIN);
+    expect(reported.states.hfh.reports.asv).toBe(2);
+    const w = adjustStock(reported, 'hfh', 'asv', -10, NOW + 3 * MIN);
+    expect(w.states.hfh.reports).toEqual({});
+    expect(w.states.hfh.reportedOut).toEqual({});
   });
 });

@@ -38,8 +38,19 @@ export const ARV_VISITS_PER_VIAL = 4;
 export const AGE_BANDS_H = [6, 24, 48, 96] as const;
 /** How much we trust a count of that age. */
 export const AGE_FACTORS = [1, 0.95, 0.85, 0.6, 0.4] as const;
-/** A patient "not there" report overrides staff counts for this long unless staff update again. */
+/** A patient "not there" report counts for this long unless staff update again. */
 export const REPORT_OUT_HOURS = 24;
+/**
+ * One report lowers a facility's rank and asks the next family to call first. It takes this many
+ * to stop sending people there, so one mistaken or malicious tap cannot remove a hospital.
+ */
+export const REPORTS_TO_BLOCK = 2;
+/** How much one unconfirmed report cuts the chance we assign to "the medicine is there". */
+export const ONE_REPORT_FACTOR = 0.35;
+/** Staff can undo a stock change for this long. */
+export const UNDO_MINUTES = 10;
+/** Offer a closer vaccine-only centre when the nearest with both medicines is this much farther. */
+export const VACCINE_FIRST_MIN_SAVING = 30;
 
 /** Expiry warning window. */
 export const EXPIRY_WARN_DAYS = 60;
@@ -70,4 +81,4 @@ export const MED_LABEL: Record<Med, string> = {
 };
 
 /** Bump when the saved state shape changes; older saved state is replaced by seed data. */
-export const STATE_VERSION = 3;
+export const STATE_VERSION = 4;

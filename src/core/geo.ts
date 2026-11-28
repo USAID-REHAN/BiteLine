@@ -62,8 +62,9 @@ export function travelFromPoint(p: LatLng): Record<string, number> {
   for (const f of FACILITIES) {
     const direct = estimateMinutes(p, f);
     if (km <= 8) {
-      const viaTown = zoneToFacilityMin(zone.id, f.id) + km * MIN_PER_KM;
-      out[f.id] = Math.round(Math.min(Math.max(viaTown, direct * 0.7), direct * 1.35 + 4));
+      const localLeg = km * MIN_PER_KM * (zone.terrain === 'hill' ? 3 : 1);
+      const viaTown = zoneToFacilityMin(zone.id, f.id) + localLeg;
+      out[f.id] = Math.round(Math.min(Math.max(viaTown, direct * 0.7), direct * (zone.terrain === 'hill' ? 3 : 1.35) + 4));
     } else {
       out[f.id] = direct;
     }

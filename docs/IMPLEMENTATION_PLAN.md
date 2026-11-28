@@ -203,6 +203,21 @@ All eleven tasks are complete: 106 unit tests pass, the project type-checks, and
 - **Offline was verified the hard way:** the built app was loaded once, the server was stopped, and the page was reloaded. The first attempt failed: cached scripts were skipped because the server sent `Vary: Origin`. The cache lookup now ignores `Vary`, and the reload works. Ranking on offline estimates was verified separately with the routing service blocked.
 - **Not verified:** read-aloud in Urdu (needs a device with an Urdu voice; the button hides itself when there is none), and installing the app from a deployed HTTPS origin.
 
+## Second pass (28 Nov 2026, afternoon)
+
+After a review of what was missing or weak, these were added. 166 unit tests pass.
+
+- **AI layer, three models, all on the device.** `intake.ts` (language model that fills the triage form from speech or text; `scripts/train-intake.mjs`), `availability.ts` (chance the medicine is really there, replacing the hand-set confidence factors; `scripts/train-availability.mjs`; learns each facility's reliability from patient confirmations), `forecast.ts` (stock-out forecast by exponential smoothing). The ranking rule, the safety limits, the first-aid text and the placement solver stay outside AI.
+- **Live rooms** (`src/sync.ts`): devices that join the same room share state through a public MQTT relay. Tested between two origins. Opt-in; one device still works alone.
+- **Two reports to block.** One patient "not there" report demotes a facility and asks the next family to check; two block it. A family is never sent back to a place that just turned it away.
+- **Undo and an activity record** on the hospital console.
+- **WHO check.** First-aid text and the rabies questions were compared with WHO's pages. Changes: the dog-bite question now follows WHO's three exposure categories (category I gets "wash, no vaccine"); head or neck no longer changes the category; the antiseptic step was removed because the pages read did not state it; snakebite steps gained "move away from the snake" and the recovery position.
+- **Vaccine-only alternative.** For a category III bite, a much closer centre with vaccine but no antibody shot is shown as a choice, with the decision left to the doctor there.
+- **Facility list checked.** 7 public facilities matched in OpenStreetMap, 10 confirmed from news and government sources, 7 marked unverified on screen. One unconfirmed centre was replaced by a confirmed one, Murree's hospital is now listed as a district hospital, and the cantonment hospital is no longer treated as a provincial antivenom store.
+- **Smaller things.** No phone numbers stored; hold-expiry warning; SMS sharing of the destination and of the vaccine dates; pick any of 57 towns or tap the map; hill roads in the offline estimate; the helper screen downloads without the map, solver or relay client.
+
+Still not done: facility logins and a hosted database; clinician review; a native speaker's proofread of the Urdu; read-aloud tested on a device with an Urdu voice.
+
 ## Submission checklist (due Nov 28, 11:59 PM)
 
 - [ ] Public GitHub repository with the source and README

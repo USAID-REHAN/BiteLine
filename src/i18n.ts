@@ -24,6 +24,32 @@ const S = {
   waitingConfirm: { en: 'Waiting for the hospital to confirm', ur: 'ہسپتال کی تصدیق کا انتظار ہے' },
   language: { en: 'Language', ur: 'زبان' },
 
+  sayIt: { en: 'Or tell us in your own words', ur: 'یا اپنے الفاظ میں بتائیں' },
+  sayPlaceholder: { en: 'e.g. a dog bit my son, it is bleeding', ur: 'مثلاً: میرے بیٹے کو کتے نے کاٹ لیا ہے' },
+  speak: { en: 'Speak', ur: 'بولیں' },
+  listening: { en: 'Listening...', ur: 'سن رہا ہے...' },
+  go: { en: 'Go', ur: 'آگے' },
+  notUnderstood: { en: 'Could not tell which bite this is. Please choose one of the two signs above.', ur: 'سمجھ نہیں آیا کہ کس نے کاٹا ہے۔ اوپر دیے گئے دو بٹنوں میں سے ایک چنیں۔' },
+  aiFilled: { en: 'Filled in from what you said. Please check it.', ur: 'یہ آپ کی بات سے خود بھرا گیا ہے۔ ایک نظر دیکھ لیں۔' },
+  exposureQ: { en: 'What did the dog do?', ur: 'کتے نے کیا کیا؟' },
+  expBroken: { en: 'Skin is broken or bleeding', ur: 'جلد کٹی ہے یا خون نکلا ہے' },
+  expBrokenSub: { en: 'Or saliva got into the eyes, the mouth or a wound', ur: 'یا لعاب آنکھ، منہ یا زخم پر لگا ہے' },
+  expScratch: { en: 'Scratch or nibble, no bleeding', ur: 'خراش یا ہلکا سا کاٹا، خون نہیں نکلا' },
+  expTouch: { en: 'Only touched or licked unbroken skin', ur: 'صرف چھوا یا چاٹا، جلد سلامت ہے' },
+  noVaccineTitle: { en: 'No vaccine is needed for this', ur: 'اس صورت میں ویکسین کی ضرورت نہیں' },
+  treatAsScratch: { en: 'Not sure? Treat it as a scratch', ur: 'یقین نہیں؟ اسے خراش سمجھیں' },
+  examplePlaces: { en: 'Example places', ur: 'مثال کے مقامات' },
+  towns: { en: 'Towns and villages', ur: 'شہر اور قصبے' },
+  onMap: { en: 'Point chosen on the map', ur: 'نقشے پر چنی ہوئی جگہ' },
+  tapMap: { en: 'Tap the map to move your position', ur: 'اپنی جگہ بدلنے کے لیے نقشے پر دبائیں' },
+  noPhone: { en: 'No phone number on file. Call 1122 and ask them to check.', ur: 'فون نمبر موجود نہیں۔ 1122 پر کال کر کے تصدیق کروائیں۔' },
+  vaccineOnlyTitle: { en: 'Much closer, vaccine only', ur: 'بہت قریب، مگر صرف ویکسین' },
+  vaccineOnlyBody: { en: 'This centre has the vaccine but not the antibody shot. A doctor there can start the vaccine and advise on the antibody shot.', ur: 'اس مرکز میں ویکسین ہے مگر اینٹی باڈی ٹیکہ نہیں۔ وہاں ڈاکٹر ویکسین شروع کر کے اینٹی باڈی ٹیکے کے بارے میں بتا سکتا ہے۔' },
+  goVaccineOnly: { en: 'Go here for the vaccine', ur: 'ویکسین کے لیے یہاں جائیں' },
+  holdEnded: { en: 'The hold on your medicine has ended. It may still be there; check when you arrive.', ur: 'آپ کی دوا محفوظ رکھنے کا وقت ختم ہو گیا ہے۔ ممکن ہے دوا اب بھی موجود ہو، پہنچ کر تصدیق کریں۔' },
+  sms: { en: 'SMS', ur: 'ایس ایم ایس' },
+  smsDates: { en: 'Send the dates by SMS', ur: 'تاریخیں ایس ایم ایس سے بھیجیں' },
+
   whatHappened: { en: 'What happened?', ur: 'کیا ہوا ہے؟' },
   forHelpers: { en: 'For the patient, the family, or anyone helping.', ur: 'مریض، گھر والوں یا مدد کرنے والے کے لیے۔' },
   snake: { en: 'Snake bite', ur: 'سانپ نے کاٹا' },
@@ -77,7 +103,7 @@ const S = {
   gotIt: { en: 'Did you get the medicine?', ur: 'کیا دوا مل گئی؟' },
   gotYes: { en: 'Yes, treated', ur: 'ہاں، علاج ہو گیا' },
   gotNo: { en: 'No, they did not have it', ur: 'نہیں، دوا نہیں تھی' },
-  redirected: { en: 'Thank you. Nobody else will be sent there until staff confirm stock. Here is the next place.', ur: 'شکریہ۔ عملے کی تصدیق تک کسی اور کو وہاں نہیں بھیجا جائے گا۔ اگلی جگہ یہ ہے۔' },
+  redirected: { en: 'Thank you. The next family will be told to check before going there. Here is the next place for you.', ur: 'شکریہ۔ اگلے خاندان کو وہاں جانے سے پہلے تصدیق کرنے کا کہا جائے گا۔ آپ کے لیے اگلی جگہ یہ ہے۔' },
 
   treated: { en: 'Treated', ur: 'علاج ہو گیا' },
   thanks: { en: 'Thank you. Your confirmation helps the next patient.', ur: 'شکریہ۔ آپ کی تصدیق اگلے مریض کے کام آئے گی۔' },
@@ -103,6 +129,7 @@ const REASON: Record<ReasonKey, { en: string; ur: string }> = {
   ageing: { en: 'Stock confirmed {age} ago', ur: 'اسٹاک کی تصدیق {age} پہلے ہوئی' },
   stale: { en: 'Stock count is {age} old. Call first.', ur: 'اسٹاک کی اطلاع {age} پرانی ہے۔ پہلے فون کریں۔' },
   patient_confirmed: { en: 'A patient was treated here {age} ago', ur: '{age} پہلے یہاں ایک مریض کا علاج ہوا' },
+  one_report: { en: 'One patient reported it missing. Check before you go.', ur: 'ایک مریض نے بتایا کہ دوا نہیں ملی۔ جانے سے پہلے تصدیق کریں۔' },
   last_units: { en: 'Only a little left', ur: 'تھوڑی مقدار باقی ہے' },
   free: { en: 'Public hospital: treatment is free', ur: 'سرکاری ہسپتال: علاج مفت ہے' },
 };
@@ -112,7 +139,7 @@ const BLOCK: Record<BlockReason, { en: string; ur: string }> = {
   not_enough: { en: 'Not enough {med} here', ur: '{med} کافی مقدار میں موجود نہیں' },
   no_doctor_now: { en: 'No doctor on duty now', ur: 'اس وقت ڈاکٹر موجود نہیں' },
   fridge: { en: 'Fridge failed: medicine may be spoiled', ur: 'فریج خراب ہے، دوا خراب ہو سکتی ہے' },
-  reported_out: { en: 'A patient just reported it missing', ur: 'ایک مریض نے ابھی بتایا کہ دوا نہیں ملی' },
+  reported_out: { en: 'Two patients reported it missing', ur: 'دو مریضوں نے بتایا کہ دوا نہیں ملی' },
 };
 
 export const MED_NAME: Record<Med, { en: string; ur: string }> = {

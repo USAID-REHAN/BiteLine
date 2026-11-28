@@ -1,6 +1,7 @@
-import { RotateCcw, SlidersHorizontal } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Link2, RotateCcw, SlidersHorizontal, Unplug } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useStore } from '../store';
+import { cleanRoomCode, joinRoom, leaveRoom, newRoomCode, roomLink, useLink } from '../sync';
 import { DemoBadge, Wordmark } from './bits';
 
 const NAV = [
@@ -12,31 +13,115 @@ const NAV = [
 
 export const isEmbedded = () => window.self !== window.top;
 
-/** Controls that exist only so a demo can be reset or run "at night". */
+/** A QR code for a link, drawn on the device. The library loads only when one is needed. */
+function Qr({ value }: { value: string }) {
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void import('qrcode').then((qr) => qr.toDataURL(value, { margin: 1, width: 240, color: { dark: '#063b27', light: '#ffffff' } })).then((url) => {
+      if (live) setSrc(url);
+    });
+    return () => {
+      live = false;
+    };
+  }, [value]);
+  return src ? <img src={src} alt="QR code to open the helper view on another device" className="mx-auto h-40 w-40 rounded-lg" /> : <div className="mx-auto h-40 w-40 rounded-lg bg-page" />;
+}
+
+/** Start or join a live room, so another phone or laptop shares the same state. */
+function LinkDevices() {
+  const link = useLink();
+  const [code, setCode] = useState('');
+  const [copied, setCopied] = useState(false);
+
+  if (link.status === 'off' || link.status === 'failed') {
+    return (
+      <div>
+        <p className="text-[14px] font-bold text-ink">Link another device</p>
+        <p className="mt-1 text-[13px] leading-snug text-ink-3">Open the helper on a phone and this screen on a laptop, sharing the same live data.</p>
+        <button type="button" onClick={() => void joinRoom(newRoomCode())} className="btn btn-primary mt-2.5 w-full !min-h-11 !text-[15px]">
+          <Link2 size={16} /> Start a live room
+        </button>
+        <form
+          className="mt-2 flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (code.length >= 4) void joinRoom(code);
+          }}
+        >
+          <input value={code} onChange={(e) => setCode(cleanRoomCode(e.target.value))} placeholder="Room code" aria-label="Room code" className="field !h-11 min-w-0 flex-1 !text-[15px] tracking-widest uppercase" />
+          <button type="submit" disabled={code.length < 4} className="btn btn-quiet !min-h-11 !px-3.5 !text-[15px]">
+            Join
+          </button>
+        </form>
+        {link.status === 'failed' && <p className="mt-2 text-[13px] font-semibold text-rescue-deep">Could not reach the relay. The app still works on this device.</p>}
+      </div>
+    );
+  }
+
+  const url = roomLink(link.room!);
+  return (
+    <div>
+      <p className="flex items-center justify-between text-[14px] font-bold text-ink">
+        Live room
+        <span className={`flex items-center gap-1.5 text-[13px] ${link.status === 'live' ? 'text-sign' : 'text-amber-deep'}`}>
+          <span className={`h-2 w-2 rounded-full ${link.status === 'live' ? 'live-dot bg-sign-mid' : 'bg-amber'}`} />
+          {link.status === 'live' ? 'Connected' : 'Connecting...'}
+        </span>
+      </p>
+      <p className="mt-1 text-center text-[30px] leading-none font-extrabold tracking-[0.18em] text-ink">{link.room}</p>
+      <div className="mt-2.5">
+        <Qr value={url} />
+      </div>
+      <p className="mt-2 text-center text-[13px] leading-snug text-ink-3">Scan to open the helper on a phone, or enter the code under Demo controls on another device.</p>
+      <div className="mt-2.5 grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            void navigator.clipboard?.writeText(url).then(() => setCopied(true));
+          }}
+          className="btn btn-quiet !min-h-10 !px-2 !text-[14px]"
+        >
+          {copied ? 'Link copied' : 'Copy link'}
+        </button>
+        <button type="button" onClick={leaveRoom} className="btn btn-quiet !min-h-10 !px-2 !text-[14px]">
+          <Unplug size={15} /> Leave
+        </button>
+      </div>
+      <p className="mt-2 text-[12.5px] leading-snug text-ink-3">Uses a free public message relay: anyone with the code can see and change this demo data. A pilot needs a private server.</p>
+    </div>
+  );
+}
+
+/** Controls that exist only so a demo can be linked, reset or run "at night". */
 function DemoMenu() {
   const clockHour = useStore((s) => s.clockHour);
   const setClockHour = useStore((s) => s.setClockHour);
   const reset = useStore((s) => s.reset);
+  const link = useLink();
   return (
     <details className="group relative">
       <summary className="flex h-10 cursor-pointer list-none items-center gap-2 rounded-full px-3.5 text-[14px] font-bold text-white ring-1 ring-white/25 ring-inset hover:bg-white/10 [&::-webkit-details-marker]:hidden">
         <SlidersHorizontal size={15} />
         <span className="hidden sm:inline">Demo controls</span>
+        {link.room && <span className="rounded-full bg-sign-mid px-2 py-0.5 text-[11px] tracking-wider text-white">{link.room}</span>}
         {clockHour != null && <span className="rounded-full bg-amber px-2 py-0.5 text-[11px] text-ink">{clockHour === 2 ? '2 am' : '2 pm'}</span>}
       </summary>
-      <div className="absolute end-0 z-30 mt-2 w-72 rounded-2xl bg-white p-4 text-ink shadow-[var(--shadow-lift)] ring-1 ring-line">
-        <label className="block text-[14px] font-bold text-ink">
-          Time at the facilities
-          <select value={clockHour ?? ''} onChange={(e) => setClockHour(e.target.value === '' ? null : Number(e.target.value))} className="field mt-1.5 !h-11 !text-[15px]">
-            <option value="">Real time</option>
-            <option value="14">2 pm: day clinics open</option>
-            <option value="2">2 am: only 24-hour hospitals</option>
-          </select>
-        </label>
-        <button type="button" onClick={reset} className="btn btn-quiet mt-3 w-full !min-h-11 !text-[15px]">
-          <RotateCcw size={16} /> Reset all demo data
-        </button>
-        <p className="mt-3 text-[13px] leading-snug text-ink-3">Stock levels, phone numbers and private hospital names are simulated.</p>
+      <div className="absolute end-0 z-30 mt-2 grid w-80 gap-4 rounded-2xl bg-white p-4 text-ink shadow-[var(--shadow-lift)] ring-1 ring-line">
+        <LinkDevices />
+        <div className="border-t border-line pt-3">
+          <label className="block text-[14px] font-bold text-ink">
+            Time at the facilities
+            <select value={clockHour ?? ''} onChange={(e) => setClockHour(e.target.value === '' ? null : Number(e.target.value))} className="field mt-1.5 !h-11 !text-[15px]">
+              <option value="">Real time</option>
+              <option value="14">2 pm: day clinics open</option>
+              <option value="2">2 am: only 24-hour hospitals</option>
+            </select>
+          </label>
+          <button type="button" onClick={reset} className="btn btn-quiet mt-2.5 w-full !min-h-11 !text-[15px]">
+            <RotateCcw size={16} /> Reset all demo data
+          </button>
+        </div>
       </div>
     </details>
   );

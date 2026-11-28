@@ -1,19 +1,25 @@
 import {
-  ArrowLeft, ArrowRight, CalendarPlus, Check, CircleCheck, Clock, Dog, Loader, MapPin, MessageCircle, Minus, Navigation, Phone, Plus, TriangleAlert,
-  Users, Volume2, VolumeX, WifiOff, X,
+  ArrowLeft, ArrowRight, CalendarPlus, Check, CircleCheck, Clock, Dog, Loader, MapPin, MessageCircle, MessageSquareText, Mic, Minus, Navigation, Phone,
+  Plus, SendHorizontal, TriangleAlert, Users, Volume2, VolumeX, WifiOff, X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { HELP_POINT_RADIUS_KM } from '../core/constants';
-import { FIRST_AID } from '../core/firstAid';
+import { FIRST_AID, NO_VACCINE_NEEDED } from '../core/firstAid';
+import { smoothedDailyUse, usageHistory } from '../core/forecast';
 import { facilityToFacilityMin, fetchRoadTimes, fetchRoute, haversineKm, regionContains, travelFromPoint } from '../core/geo';
-import { exposureCategory, nextVisit, pepSchedule, toICS } from '../core/rabies';
+import { understand } from '../core/intake';
+import { exposureCategory, nextVisit, pepSchedule, toICS, visitsAsText, type Exposure } from '../core/rabies';
 import { rankFacilities, type Blocked, type Option } from '../core/ranking';
 import type { Bite, Facility, LatLng, Med } from '../core/types';
-import { DEMO_SPOTS, FACILITIES, HELP_POINTS } from '../data/places';
+import { DEMO_SPOTS, FACILITIES, FACILITY_BY_ID, HELP_POINTS, ZONES } from '../data/places';
 import { formatClock, useT, type Key } from '../i18n';
 import { useHour, useNow, useOnline, useStore, type FollowUp } from '../store';
+import { useLink } from '../sync';
 import { BrandMark, SnakeGlyph } from '../ui/bits';
-import RegionMap, { type MapDot, type MapLine } from '../ui/RegionMap';
+import type { MapDot, MapLine } from '../ui/RegionMap';
+
+/** The map library is the heaviest thing here, so first aid never waits for it. */
+const RegionMap = lazy(() => import('../ui/RegionMap'));
 
 type Step = 'home' | 'triage' | 'aid' | 'where' | 'journey' | 'done';
 
@@ -24,8 +30,22 @@ interface Origin extends LatLng {
 }
 
 const GPS_ID = 'gps';
+const MAP_ID = 'map';
 const STEP_INDEX: Partial<Record<Step, number>> = { triage: 0, aid: 1, where: 2, journey: 3 };
 const STEP_NAME: Key[] = ['stepDetails', 'stepAid', 'stepWhere', 'stepWay'];
+const TOWNS = [...ZONES].sort((a, b) => a.name.localeCompare(b.name));
+
+/** How fast each facility usually uses each medicine, from the forecast. Worked out once. */
+const useCache = new Map<string, number>();
+function usePerDay(facilityId: string, med: Med): number {
+  const key = `${facilityId}:${med}`;
+  let v = useCache.get(key);
+  if (v === undefined) {
+    v = smoothedDailyUse(usageHistory(facilityId, FACILITY_BY_ID[facilityId].kind, med));
+    useCache.set(key, v);
+  }
+  return v;
+}
 
 /** Reads text aloud when the device has a voice for the language. Many phones have Urdu; many laptops do not. */
 function useSpeech(lang: 'ur' | 'en') {
@@ -64,6 +84,52 @@ function useSpeech(lang: 'ur' | 'en') {
   return { available: supported && hasVoice, speaking, speak, stop };
 }
 
+interface Recognition {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((e: { results: { 0: { transcript: string } }[] }) => void) | null;
+  onend: (() => void) | null;
+  onerror: (() => void) | null;
+  start(): void;
+  stop(): void;
+}
+
+/** Speech to text through the browser, where it exists. Typing always works. */
+function useDictation(lang: 'ur' | 'en', onText: (text: string) => void) {
+  const [listening, setListening] = useState(false);
+  const ref = useRef<Recognition | null>(null);
+  const Ctor =
+    typeof window === 'undefined'
+      ? undefined
+      : ((window as unknown as Record<string, unknown>).SpeechRecognition ?? (window as unknown as Record<string, unknown>).webkitSpeechRecognition) as
+          | (new () => Recognition)
+          | undefined;
+
+  const start = () => {
+    if (!Ctor) return;
+    const r = new Ctor();
+    r.lang = lang === 'ur' ? 'ur-PK' : 'en-IN';
+    r.interimResults = false;
+    r.maxAlternatives = 1;
+    r.onresult = (e) => onText(e.results[0][0].transcript);
+    r.onend = () => setListening(false);
+    r.onerror = () => setListening(false);
+    ref.current = r;
+    setListening(true);
+    try {
+      r.start();
+    } catch {
+      setListening(false);
+    }
+  };
+  const stop = () => {
+    ref.current?.stop();
+    setListening(false);
+  };
+  return { available: !!Ctor, listening, start, stop };
+}
+
 /**
  * The bar under every screen. The 1122 call never moves, and the one thing to do next sits
  * beside it, where a thumb already is. Nobody has to scroll to find the way forward.
@@ -88,24 +154,33 @@ function BottomBar({ primary }: { primary?: { label: string; onClick: () => void
   );
 }
 
+/** Marks something a model filled in, so nobody mistakes it for something they entered. */
+function AiTag() {
+  return <span className="latin rounded-md bg-cold px-1.5 py-0.5 text-[11px] leading-none font-extrabold tracking-wide text-white">AI</span>;
+}
+
 export default function Helper() {
   const { t, lang } = useT();
   const setLang = useStore((s) => s.setLang);
   const followUp = useStore((s) => s.followUp);
   const setFollowUp = useStore((s) => s.setFollowUp);
   const online = useOnline();
+  const link = useLink();
 
   const [step, setStep] = useState<Step>('home');
   const [bite, setBite] = useState<Bite>('snake');
   const [patients, setPatients] = useState(1);
-  const [skinBroken, setSkinBroken] = useState(true);
-  const [headOrNeck, setHeadOrNeck] = useState(false);
+  const [exposure, setExposure] = useState<Exposure>('broken');
   const [origin, setOrigin] = useState<Origin>(DEMO_SPOTS[0]);
   const [caseId, setCaseId] = useState<string | null>(null);
-  const [chosen, setChosen] = useState<{ facility: Facility; travelMin: number } | null>(null);
+  const [chosen, setChosen] = useState<{ facility: Facility; travelMin: number; category: 2 | 3 | null } | null>(null);
   /** Set when this trip is visit 2 or 3 of a rabies course already started. */
   const [visitDay, setVisitDay] = useState<number | null>(null);
   const [notice, setNotice] = useState<'redirected' | null>(null);
+  /** True when the triage answers were filled in by the intake model and are waiting to be checked. */
+  const [aiFilled, setAiFilled] = useState(false);
+  /** Facilities that turned this family away on this trip: never offered to them again. */
+  const [avoid, setAvoid] = useState<string[]>([]);
 
   // Every step starts at the top of the screen.
   useEffect(() => {
@@ -119,13 +194,18 @@ export default function Helper() {
     return () => document.documentElement.classList.remove('in-phone');
   }, []);
 
-  const category: 2 | 3 | null = bite === 'dog' ? (visitDay != null ? 2 : exposureCategory({ skinBroken, headOrNeck })) : null;
+  const whoCategory = bite === 'dog' ? (visitDay != null ? 2 : exposureCategory(exposure)) : null;
+  /** What the routing needs to know: vaccine only (2), vaccine and antibody shot (3), or a snakebite (null). */
+  const category: 2 | 3 | null = whoCategory === null ? null : whoCategory === 3 ? 3 : 2;
 
   const begin = (b: Bite) => {
     setBite(b);
     setPatients(1);
+    setExposure('broken');
     setVisitDay(null);
     setNotice(null);
+    setAiFilled(false);
+    setAvoid([]);
     setStep('triage');
   };
 
@@ -134,7 +214,17 @@ export default function Helper() {
     setChosen(null);
     setVisitDay(null);
     setNotice(null);
+    setAiFilled(false);
+    setAvoid([]);
     setStep('home');
+  };
+
+  const go = (facility: Facility, travelMin: number, cat: 2 | 3 | null) => {
+    const c = useStore.getState().startJourney({ facilityId: facility.id, bite, patients, category: cat, etaMin: Math.round(travelMin) });
+    setCaseId(c.id);
+    setChosen({ facility, travelMin, category: cat });
+    setNotice(null);
+    setStep('journey');
   };
 
   const back: Partial<Record<Step, Step>> = { triage: 'home', aid: 'triage', where: visitDay != null ? 'home' : 'aid' };
@@ -147,6 +237,12 @@ export default function Helper() {
       <p className="flex items-center justify-center gap-2 bg-amber-soft px-4 py-1 text-center text-[12.5px] font-semibold text-amber-deep">
         <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber" />
         {t('demoShort')}
+        {link.room && (
+          <span className="latin flex items-center gap-1.5 rounded-full bg-white px-2 py-0.5 text-[11.5px] font-extrabold tracking-wider text-sign-deep" dir="ltr">
+            <span className={`h-1.5 w-1.5 rounded-full ${link.status === 'live' ? 'live-dot bg-sign-mid' : 'bg-amber'}`} />
+            {link.room}
+          </span>
+        )}
       </p>
 
       <header className="flex items-center justify-between gap-3 px-4 pt-3 pb-2">
@@ -198,6 +294,15 @@ export default function Helper() {
         {step === 'home' && (
           <Home
             onPick={begin}
+            onUnderstood={(r) => {
+              setBite(r.bite);
+              setPatients(r.patients);
+              setExposure(r.exposure ?? 'broken');
+              setVisitDay(null);
+              setNotice(null);
+              setAiFilled(true);
+              setStep('triage');
+            }}
             followUp={followUp}
             onFollowUp={(day) => {
               setBite('dog');
@@ -214,32 +319,25 @@ export default function Helper() {
             bite={bite}
             patients={patients}
             setPatients={setPatients}
-            skinBroken={skinBroken}
-            setSkinBroken={setSkinBroken}
-            headOrNeck={headOrNeck}
-            setHeadOrNeck={setHeadOrNeck}
+            exposure={exposure}
+            setExposure={setExposure}
             origin={origin}
             setOrigin={setOrigin}
-            onNext={() => setStep('aid')}
-          />
-        )}
-        {step === 'aid' && <FirstAid bite={bite} category={category} onNext={() => setStep('where')} />}
-        {step === 'where' && (
-          <Where
-            bite={bite}
-            patients={patients}
-            category={category}
-            origin={origin}
-            setOrigin={setOrigin}
-            notice={notice}
-            onGo={(option) => {
-              const c = useStore.getState().startJourney({ facilityId: option.facility.id, bite, patients, category, etaMin: Math.round(option.travelMin) });
-              setCaseId(c.id);
-              setChosen({ facility: option.facility, travelMin: option.travelMin });
-              setNotice(null);
-              setStep('journey');
+            aiFilled={aiFilled}
+            onNext={() => {
+              setAiFilled(false);
+              setStep('aid');
             }}
           />
+        )}
+        {step === 'aid' &&
+          (whoCategory === 1 ? (
+            <NoVaccine onTreatAsScratch={() => setExposure('scratch')} onRestart={restart} />
+          ) : (
+            <FirstAid bite={bite} category={category} onNext={() => setStep('where')} />
+          ))}
+        {step === 'where' && (
+          <Where bite={bite} patients={patients} category={category} origin={origin} setOrigin={setOrigin} notice={notice} avoid={avoid} onGo={go} />
         )}
         {step === 'journey' && caseId && chosen && (
           <Journey
@@ -247,7 +345,7 @@ export default function Helper() {
             facility={chosen.facility}
             travelMin={chosen.travelMin}
             bite={bite}
-            category={category}
+            category={chosen.category}
             onTreated={() => {
               if (bite === 'dog') {
                 if (visitDay != null && followUp) setFollowUp({ ...followUp, done: [...new Set([...followUp.done, visitDay])] });
@@ -256,6 +354,7 @@ export default function Helper() {
               setStep('done');
             }}
             onTurnedAway={() => {
+              setAvoid((list) => [...list, chosen.facility.id]);
               setCaseId(null);
               setChosen(null);
               setNotice('redirected');
@@ -279,7 +378,7 @@ export default function Helper() {
 function BiteTile({ bite, onPick, icon }: { bite: Bite; onPick: (b: Bite) => void; icon: ReactNode }) {
   const { t, lang, other } = useT();
   return (
-    <button type="button" onClick={() => onPick(bite)} className="sign flex min-h-[124px] w-full items-center justify-between gap-4 text-start">
+    <button type="button" onClick={() => onPick(bite)} className="sign flex min-h-[116px] w-full items-center justify-between gap-4 text-start">
       <span className="min-w-0">
         <span className="block text-[30px] font-bold">{t(bite)}</span>
         {/* Both scripts on the two buttons that matter most, whichever language is chosen. */}
@@ -292,10 +391,82 @@ function BiteTile({ bite, onPick, icon }: { bite: Bite; onPick: (b: Bite) => voi
   );
 }
 
+/**
+ * AI intake. Say or type what happened in any mix of Urdu, Roman Urdu, English or Punjabi; a small
+ * on-device model fills in the form. It never advises and never routes: the next screen shows what
+ * it understood, and the person confirms or corrects it.
+ */
+function Intake({ onUnderstood }: { onUnderstood: (r: { bite: Bite; patients: number; exposure: 'broken' | 'scratch' | null }) => void }) {
+  const { t, lang } = useT();
+  const [text, setText] = useState('');
+  const [failed, setFailed] = useState(false);
+
+  const submit = (value: string) => {
+    const r = understand(value);
+    if (!r.bite) return setFailed(value.trim().length > 0);
+    setFailed(false);
+    onUnderstood({ bite: r.bite, patients: r.patients, exposure: r.exposure });
+  };
+  const dictation = useDictation(lang, (heard) => {
+    setText(heard);
+    submit(heard);
+  });
+
+  return (
+    <section className="mt-5 rounded-2xl bg-page p-3.5 ring-1 ring-line ring-inset">
+      <label htmlFor="intake" className="flex items-center gap-2 text-[15px] font-bold text-ink">
+        <AiTag />
+        {t('sayIt')}
+      </label>
+      <form
+        className="mt-2.5 flex items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit(text);
+        }}
+      >
+        {dictation.available && (
+          <button
+            type="button"
+            onClick={() => (dictation.listening ? dictation.stop() : dictation.start())}
+            aria-label={dictation.listening ? t('listening') : t('speak')}
+            aria-pressed={dictation.listening}
+            className={`grid h-12 w-12 shrink-0 place-items-center rounded-full transition-colors ${dictation.listening ? 'live-dot bg-rescue text-white' : 'bg-ink text-white'}`}
+          >
+            <Mic size={22} />
+          </button>
+        )}
+        <input
+          id="intake"
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            setFailed(false);
+          }}
+          placeholder={dictation.listening ? t('listening') : t('sayPlaceholder')}
+          autoComplete="off"
+          enterKeyHint="go"
+          className="field min-w-0 flex-1 !font-medium placeholder:text-ink-3"
+        />
+        <button type="submit" disabled={!text.trim()} aria-label={t('go')} className="btn btn-primary !min-h-12 shrink-0 !px-3.5">
+          <SendHorizontal size={20} className={lang === 'ur' ? '-scale-x-100' : ''} />
+        </button>
+      </form>
+      {failed && (
+        <p role="alert" className="mt-2.5 flex items-start gap-2 rounded-xl bg-amber-soft px-3 py-2 text-[14.5px] font-semibold text-ink">
+          <TriangleAlert size={16} className="mt-1 shrink-0 text-amber-deep" />
+          {t('notUnderstood')}
+        </p>
+      )}
+    </section>
+  );
+}
+
 function Home({
-  onPick, followUp, onFollowUp, onClearFollowUp,
+  onPick, onUnderstood, followUp, onFollowUp, onClearFollowUp,
 }: {
   onPick: (b: Bite) => void;
+  onUnderstood: (r: { bite: Bite; patients: number; exposure: 'broken' | 'scratch' | null }) => void;
   followUp: FollowUp | null;
   onFollowUp: (day: number) => void;
   onClearFollowUp: () => void;
@@ -307,13 +478,15 @@ function Home({
       <p className="text-[16px] text-ink-2">{t('forHelpers')}</p>
 
       <div className="mt-5 grid gap-4">
-        <BiteTile bite="snake" onPick={onPick} icon={<SnakeGlyph className="h-[72px] w-[72px] shrink-0" />} />
-        <BiteTile bite="dog" onPick={onPick} icon={<Dog className="h-[72px] w-[72px] shrink-0" strokeWidth={1.7} />} />
+        <BiteTile bite="snake" onPick={onPick} icon={<SnakeGlyph className="h-[68px] w-[68px] shrink-0" />} />
+        <BiteTile bite="dog" onPick={onPick} icon={<Dog className="h-[68px] w-[68px] shrink-0" strokeWidth={1.7} />} />
       </div>
+
+      <Intake onUnderstood={onUnderstood} />
 
       {followUp && <FollowUpCard followUp={followUp} onFind={onFollowUp} onClear={onClearFollowUp} />}
 
-      <p className="mt-6 flex items-start gap-2 text-[14.5px] font-semibold text-ink-2">
+      <p className="mt-5 flex items-start gap-2 text-[14.5px] font-semibold text-ink-2">
         <Check size={17} strokeWidth={3} className="mt-1 shrink-0 text-sign" />
         {t('trust')}
       </p>
@@ -380,20 +553,35 @@ function Question({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function YesNo({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
+/** WHO's three kinds of contact, as three plain choices. */
+function ExposureChoice({ value, onChange }: { value: Exposure; onChange: (v: Exposure) => void }) {
   const { t } = useT();
-  const cell = (on: boolean) =>
-    `flex h-14 flex-1 items-center justify-center gap-2 rounded-xl border-[1.5px] text-[19px] font-bold transition-colors ${on ? 'border-sign bg-sign text-white' : 'border-line bg-white text-ink hover:border-ink-3'}`;
+  const items: { id: Exposure; label: string; sub?: string }[] = [
+    { id: 'broken', label: t('expBroken'), sub: t('expBrokenSub') },
+    { id: 'scratch', label: t('expScratch') },
+    { id: 'touch', label: t('expTouch') },
+  ];
   return (
-    <div className="flex gap-3">
-      <button type="button" aria-pressed={value} onClick={() => onChange(true)} className={cell(value)}>
-        {value && <Check size={20} strokeWidth={3} />}
-        <span className="ur-tight">{t('yes')}</span>
-      </button>
-      <button type="button" aria-pressed={!value} onClick={() => onChange(false)} className={cell(!value)}>
-        {!value && <Check size={20} strokeWidth={3} />}
-        <span className="ur-tight">{t('no')}</span>
-      </button>
+    <div role="radiogroup" className="grid gap-2.5">
+      {items.map((item) => {
+        const on = value === item.id;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            onClick={() => onChange(item.id)}
+            className={`flex items-center gap-3 rounded-xl border-[1.5px] px-4 py-3 text-start transition-colors ${on ? 'border-sign bg-sign-tint' : 'border-line bg-white hover:border-ink-3'}`}
+          >
+            <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border-2 ${on ? 'border-sign bg-sign text-white' : 'border-ink-3'}`}>{on && <Check size={14} strokeWidth={3.5} />}</span>
+            <span className="min-w-0">
+              <span className="block text-[17px] font-bold text-ink">{item.label}</span>
+              {item.sub && <span className="block text-[14.5px] text-ink-2">{item.sub}</span>}
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -417,7 +605,7 @@ function OriginPicker({ origin, setOrigin, compact = false }: { origin: Origin; 
 
   return (
     <div>
-      <label htmlFor="origin" className={`block font-bold text-ink ${compact ? 'text-[14px] text-ink-3' : 'text-[18px]'}`}>
+      <label htmlFor="origin" className={`block font-bold ${compact ? 'text-[14px] text-ink-3' : 'text-[18px] text-ink'}`}>
         {t('whereAreYou')}
       </label>
       <div className="relative mt-2">
@@ -426,21 +614,31 @@ function OriginPicker({ origin, setOrigin, compact = false }: { origin: Origin; 
           id="origin"
           value={origin.id}
           onChange={(e) => {
-            if (e.target.value === GPS_ID) return locate();
-            const spot = DEMO_SPOTS.find((s) => s.id === e.target.value);
-            if (spot) {
-              setError(null);
-              setOrigin(spot);
-            }
+            const id = e.target.value;
+            if (id === GPS_ID) return locate();
+            const place = DEMO_SPOTS.find((s) => s.id === id) ?? TOWNS.find((z) => z.id === id);
+            if (!place) return;
+            setError(null);
+            setOrigin({ id: place.id, name: place.name, nameUr: 'nameUr' in place ? place.nameUr : place.name, lat: place.lat, lng: place.lng });
           }}
           className="field !h-13 !ps-11"
         >
           <option value={GPS_ID}>{t('useGps')}</option>
-          {DEMO_SPOTS.map((s) => (
-            <option key={s.id} value={s.id}>
-              {lang === 'ur' ? s.nameUr : s.name}
-            </option>
-          ))}
+          {origin.id === MAP_ID && <option value={MAP_ID}>{t('onMap')}</option>}
+          <optgroup label={t('examplePlaces')}>
+            {DEMO_SPOTS.map((s) => (
+              <option key={s.id} value={s.id}>
+                {lang === 'ur' ? s.nameUr : s.name}
+              </option>
+            ))}
+          </optgroup>
+          <optgroup label={t('towns')}>
+            {TOWNS.map((z) => (
+              <option key={z.id} value={z.id}>
+                {z.name}
+              </option>
+            ))}
+          </optgroup>
         </select>
       </div>
       {error && (
@@ -457,25 +655,33 @@ function Triage(props: {
   bite: Bite;
   patients: number;
   setPatients: (n: number) => void;
-  skinBroken: boolean;
-  setSkinBroken: (v: boolean) => void;
-  headOrNeck: boolean;
-  setHeadOrNeck: (v: boolean) => void;
+  exposure: Exposure;
+  setExposure: (v: Exposure) => void;
   origin: Origin;
   setOrigin: (o: Origin) => void;
+  aiFilled: boolean;
   onNext: () => void;
 }) {
   const { t } = useT();
   const { bite, patients, setPatients } = props;
   const round = 'grid h-14 w-14 shrink-0 place-items-center rounded-full transition-colors';
   return (
-    <div className="grid gap-7 pt-3">
+    <div className="grid gap-6 pt-3">
       <h1 className="flex items-center gap-3 text-[30px] font-extrabold tracking-tight text-ink">
         <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-sign text-white">
           {bite === 'snake' ? <SnakeGlyph className="h-8 w-8" /> : <Dog className="h-8 w-8" strokeWidth={1.8} />}
         </span>
         {t(bite)}
       </h1>
+
+      {props.aiFilled && (
+        <p role="status" className="-mt-2 flex items-start gap-2.5 rounded-xl bg-cold-soft px-3.5 py-2.5 text-[15px] font-semibold text-ink">
+          <span className="mt-1">
+            <AiTag />
+          </span>
+          {t('aiFilled')}
+        </p>
+      )}
 
       <Question label={t('howMany')}>
         <div dir="ltr" className="flex items-center justify-between gap-4 rounded-2xl bg-page p-2 ring-1 ring-line ring-inset">
@@ -493,14 +699,9 @@ function Triage(props: {
       </Question>
 
       {bite === 'dog' && (
-        <>
-          <Question label={t('skinBroken')}>
-            <YesNo value={props.skinBroken} onChange={props.setSkinBroken} />
-          </Question>
-          <Question label={t('headNeck')}>
-            <YesNo value={props.headOrNeck} onChange={props.setHeadOrNeck} />
-          </Question>
-        </>
+        <Question label={t('exposureQ')}>
+          <ExposureChoice value={props.exposure} onChange={props.setExposure} />
+        </Question>
       )}
 
       <OriginPicker origin={props.origin} setOrigin={props.setOrigin} />
@@ -568,6 +769,31 @@ function FirstAid({ bite, category, onNext }: { bite: Bite; category: 2 | 3 | nu
   );
 }
 
+/** WHO category I: the skin was not broken, so washing is the whole treatment. */
+function NoVaccine({ onTreatAsScratch, onRestart }: { onTreatAsScratch: () => void; onRestart: () => void }) {
+  const { t, lang } = useT();
+  return (
+    <div className="pt-3">
+      <h1 className="text-[28px] font-extrabold tracking-tight text-ink">{t('noVaccineTitle')}</h1>
+      <ol className="mt-4 grid gap-1">
+        {NO_VACCINE_NEEDED.map((s, i) => (
+          <li key={i} className="flex gap-3.5 rounded-2xl px-1 py-2">
+            <span className="latin mt-1 grid h-9 w-9 shrink-0 place-items-center rounded-full bg-sign text-[17px] font-extrabold text-white">{i + 1}</span>
+            <span className="text-[18.5px] font-semibold text-ink">{s[lang]}</span>
+          </li>
+        ))}
+      </ol>
+      <button type="button" onClick={onTreatAsScratch} className="btn btn-quiet mt-5 w-full">
+        <span className="ur-tight">{t('treatAsScratch')}</span>
+      </button>
+      <p className="latin mt-4 text-[12px] text-ink-3" dir="ltr">
+        {t('source')}: {FIRST_AID.dog.source}
+      </p>
+      <BottomBar primary={{ label: t('startOver'), onClick: onRestart }} />
+    </div>
+  );
+}
+
 /* ----------------------------------------------------------------- where */
 
 function SignCard({ facility, minutes, label, tone = 'green' }: { facility: Facility; minutes: number; label: string; tone?: 'green' | 'blue' }) {
@@ -619,7 +845,7 @@ function PlaceRow({ name, sub, minutes, tone, onClick }: { name: string; sub: Re
 }
 
 function Where({
-  bite, patients, category, origin, setOrigin, notice, onGo,
+  bite, patients, category, origin, setOrigin, notice, avoid, onGo,
 }: {
   bite: Bite;
   patients: number;
@@ -627,7 +853,8 @@ function Where({
   origin: Origin;
   setOrigin: (o: Origin) => void;
   notice: 'redirected' | null;
-  onGo: (o: Option) => void;
+  avoid: string[];
+  onGo: (facility: Facility, travelMin: number, category: 2 | 3 | null) => void;
 }) {
   const { t, lang, reason, block } = useT();
   const world = useStore((s) => s.world);
@@ -650,15 +877,16 @@ function Where({
   const result = useMemo(
     () =>
       rankFacilities({
-        bite, patients, category, facilities: FACILITIES, states: world.states, holds: world.holds, now, hour,
-        travelMin: travel.min, betweenMin: facilityToFacilityMin,
+        bite, patients, category, facilities: FACILITIES.filter((f) => !avoid.includes(f.id)), states: world.states, holds: world.holds, now, hour,
+        travelMin: travel.min, betweenMin: facilityToFacilityMin, usePerDay,
       }),
-    [bite, patients, category, world, now, hour, travel],
+    [bite, patients, category, world, now, hour, travel, avoid],
   );
 
   const best = result.options[0] as Option | undefined;
   const others = result.options.slice(1, 3);
   const closerBlocked: Blocked[] = best ? result.blocked.filter((b) => b.travelMin < best.travelMin).slice(0, 4) : result.blocked.slice(0, 4);
+  const vaccineOnly = result.vaccineOnly;
 
   // Tell the helper when the answer changed under them because a facility's state changed,
   // and only then: picking another location or getting better travel times is not news.
@@ -723,7 +951,7 @@ function Where({
 
           <ul className="grid gap-1.5 px-1">
             {best.reasons.map((r) => {
-              const warn = r === 'stale' || r === 'last_units';
+              const warn = r === 'stale' || r === 'last_units' || r === 'one_report';
               return (
                 <li key={r} className="flex items-start gap-2.5 text-[16px] text-ink">
                   {warn ? <TriangleAlert size={18} className="mt-1 shrink-0 text-amber-deep" /> : <Check size={18} strokeWidth={3} className="mt-1 shrink-0 text-sign" />}
@@ -732,18 +960,27 @@ function Where({
               );
             })}
           </ul>
-          <p className="px-1 text-[13.5px] text-ink-3">
-            <span className="latin font-bold text-ink-2">{Math.round(best.confidence * 100)}%</span> {t('chanceThere')}
-            <span className="mx-2 text-line">|</span>
-            {travel.byRoad ? t('roadTimes') : t('estTimes')}
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-[13.5px] text-ink-3">
+            <AiTag />
+            <span>
+              <span className="latin font-bold text-ink-2">{Math.round(best.confidence * 100)}%</span> {t('chanceThere')}
+            </span>
+            <span className="text-line">|</span>
+            <span>{travel.byRoad ? t('roadTimes') : t('estTimes')}</span>
           </p>
 
-          {best.stale && (
-            <a href={`tel:${best.facility.phone.replace(/\s/g, '')}`} className="btn bg-amber-soft text-ink ring-1 ring-amber ring-inset">
-              <Phone size={18} />
-              <span className="ur-tight">{t('callToCheck')}</span>
-            </a>
-          )}
+          {best.callFirst &&
+            (best.facility.phone ? (
+              <a href={`tel:${best.facility.phone.replace(/\s/g, '')}`} className="btn bg-amber-soft text-ink ring-1 ring-amber ring-inset">
+                <Phone size={18} />
+                <span className="ur-tight">{t('callToCheck')}</span>
+              </a>
+            ) : (
+              <p className="flex items-start gap-2.5 rounded-xl bg-amber-soft px-3.5 py-2.5 text-[15px] font-semibold text-ink">
+                <Phone size={17} className="mt-1 shrink-0 text-amber-deep" />
+                {t('noPhone')}
+              </p>
+            ))}
         </section>
       ) : result.split ? (
         <section className="rounded-2xl bg-amber-soft p-4">
@@ -774,7 +1011,37 @@ function Where({
         </section>
       )}
 
-      <RegionMap dots={dots} lines={lines} fit={target ? [origin, target] : [origin]} fitKey={`${origin.lat},${origin.lng},${target?.id}`} className="h-56 rounded-2xl ring-1 ring-line" />
+      {vaccineOnly && (
+        <section className="rounded-2xl bg-cold-soft p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[15px] font-bold text-cold">{t('vaccineOnlyTitle')}</p>
+              <p className="text-[18px] font-extrabold text-ink">{lang === 'ur' ? vaccineOnly.facility.nameUr : vaccineOnly.facility.name}</p>
+            </div>
+            <p className="shrink-0 text-[24px] leading-none font-extrabold text-ink">
+              <span className="latin tabular-nums">{Math.round(vaccineOnly.travelMin)}</span> <span className="text-[14px] font-bold">{t('minutes')}</span>
+            </p>
+          </div>
+          <p className="mt-2 text-[15px] text-ink-2">{t('vaccineOnlyBody')}</p>
+          <button type="button" onClick={() => onGo(vaccineOnly.facility, vaccineOnly.travelMin, 2)} className="btn mt-3 w-full bg-cold text-white hover:brightness-95">
+            <span className="ur-tight">{t('goVaccineOnly')}</span>
+          </button>
+        </section>
+      )}
+
+      <div>
+        <Suspense fallback={<div className="h-56 rounded-2xl bg-page ring-1 ring-line" />}>
+          <RegionMap
+            dots={dots}
+          lines={lines}
+          fit={target ? [origin, target] : [origin]}
+          fitKey={`${origin.lat},${origin.lng},${target?.id}`}
+          className="h-56 rounded-2xl ring-1 ring-line"
+            onPick={(p) => setOrigin({ id: MAP_ID, name: 'Point chosen on the map', nameUr: 'نقشے پر چنی ہوئی جگہ', ...p })}
+          />
+        </Suspense>
+        <p className="mt-1.5 px-1 text-[13px] text-ink-3">{t('tapMap')}</p>
+      </div>
 
       {others.length > 0 && (
         <section>
@@ -784,10 +1051,10 @@ function Where({
               <li key={o.facility.id}>
                 <PlaceRow
                   name={lang === 'ur' ? o.facility.nameUr : o.facility.name}
-                  sub={reason(o.reasons.includes('patient_confirmed') ? 'patient_confirmed' : o.stale ? 'stale' : 'fresh', o.ageHours)}
+                  sub={reason(o.reported ? 'one_report' : o.reasons.includes('patient_confirmed') ? 'patient_confirmed' : o.stale ? 'stale' : 'fresh', o.ageHours)}
                   minutes={o.travelMin}
                   tone="ok"
-                  onClick={() => onGo(o)}
+                  onClick={() => onGo(o.facility, o.travelMin, category)}
                 />
               </li>
             ))}
@@ -818,20 +1085,22 @@ function Where({
         </section>
       )}
 
-      <BottomBar primary={best ? { label: t('weAreGoing'), onClick: () => onGo(best) } : undefined} />
+      <BottomBar primary={best ? { label: t('weAreGoing'), onClick: () => onGo(best.facility, best.travelMin, category) } : undefined} />
     </div>
   );
 }
 
 /* --------------------------------------------------------------- journey */
 
-function StatusLine({ state, children }: { state: 'done' | 'waiting'; children: ReactNode }) {
+function StatusLine({ state, children }: { state: 'done' | 'waiting' | 'warn'; children: ReactNode }) {
+  const dot =
+    state === 'done' ? 'bg-sign text-white' : state === 'warn' ? 'bg-amber text-ink' : 'bg-white text-ink-3 ring-1 ring-line ring-inset';
   return (
     <li className="flex items-start gap-3">
-      <span className={`mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full ${state === 'done' ? 'bg-sign text-white' : 'bg-white text-ink-3 ring-1 ring-line ring-inset'}`}>
-        {state === 'done' ? <Check size={16} strokeWidth={3.2} /> : <Loader size={15} className="animate-spin [animation-duration:2.4s]" />}
+      <span className={`mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full ${dot}`}>
+        {state === 'done' ? <Check size={16} strokeWidth={3.2} /> : state === 'warn' ? <Clock size={15} /> : <Loader size={15} className="animate-spin [animation-duration:2.4s]" />}
       </span>
-      <span className={`text-[16.5px] ${state === 'done' ? 'font-bold text-ink' : 'font-semibold text-ink-3'}`}>{children}</span>
+      <span className={`text-[16.5px] ${state === 'waiting' ? 'font-semibold text-ink-3' : 'font-bold text-ink'}`}>{children}</span>
     </li>
   );
 }
@@ -852,6 +1121,7 @@ function Journey({
   const c = useStore((s) => s.world.cases.find((x) => x.id === caseId));
   const hold = useStore((s) => s.world.holds.find((h) => h.caseId === caseId));
   const resolveCase = useStore((s) => s.resolveCase);
+  const now = useNow(20_000);
   const [arrived, setArrived] = useState(false);
   const askRef = useRef<HTMLDivElement>(null);
 
@@ -887,7 +1157,7 @@ function Journey({
       ) : (
         <ul className="grid gap-3 rounded-2xl bg-sign-tint p-4 ring-1 ring-sign-soft ring-inset">
           <StatusLine state="done">{t('headsUp')}</StatusLine>
-          {hold && <StatusLine state="done">{t('held', { time: formatClock(hold.expiresAt) })}</StatusLine>}
+          {hold && (hold.expiresAt > now ? <StatusLine state="done">{t('held', { time: formatClock(hold.expiresAt) })}</StatusLine> : <StatusLine state="warn">{t('holdEnded')}</StatusLine>)}
           <StatusLine state={status === 'ack' ? 'done' : 'waiting'}>{status === 'ack' ? t('ready') : t('waitingConfirm')}</StatusLine>
         </ul>
       )}
@@ -897,15 +1167,22 @@ function Journey({
           <Navigation size={19} />
           <span className="ur-tight">{t('openMaps')}</span>
         </a>
-        <div className="grid grid-cols-2 gap-2.5">
+        {/* Sending the destination by message is how a helper reaches a family with no smartphone. */}
+        <div className={`grid gap-2.5 ${facility.phone ? 'grid-cols-3' : 'grid-cols-2'}`}>
           <a href={`https://wa.me/?text=${encodeURIComponent(shareText)}`} target="_blank" rel="noopener noreferrer" className="btn btn-quiet !px-2 !text-[15px]">
             <MessageCircle size={18} className="shrink-0" />
             <span className="ur-tight">{t('whatsapp')}</span>
           </a>
-          <a href={`tel:${facility.phone.replace(/\s/g, '')}`} className="btn btn-quiet !px-2 !text-[15px]">
-            <Phone size={18} className="shrink-0" />
-            <span className="ur-tight">{t('callHospital')}</span>
+          <a href={`sms:?&body=${encodeURIComponent(shareText)}`} className="btn btn-quiet !px-2 !text-[15px]">
+            <MessageSquareText size={18} className="shrink-0" />
+            <span className="ur-tight">{t('sms')}</span>
           </a>
+          {facility.phone && (
+            <a href={`tel:${facility.phone.replace(/\s/g, '')}`} className="btn btn-quiet !px-2 !text-[15px]">
+              <Phone size={18} className="shrink-0" />
+              <span className="ur-tight">{t('callHospital')}</span>
+            </a>
+          )}
         </div>
       </div>
 
@@ -962,10 +1239,16 @@ function Done({ bite, onRestart }: { bite: Bite; onRestart: () => void }) {
           <VisitList day0={followUp.day0} done={followUp.done} />
           {remaining.length > 0 && (
             <>
-              <button type="button" onClick={downloadCalendar} className="btn mt-3 w-full bg-cold text-white hover:brightness-95">
-                <CalendarPlus size={18} />
-                <span className="ur-tight">{t('addCalendar')}</span>
-              </button>
+              <div className="mt-3 grid gap-2.5">
+                <button type="button" onClick={downloadCalendar} className="btn bg-cold text-white hover:brightness-95">
+                  <CalendarPlus size={18} />
+                  <span className="ur-tight">{t('addCalendar')}</span>
+                </button>
+                <a href={`sms:?&body=${encodeURIComponent(visitsAsText(remaining, lang))}`} className="btn btn-quiet">
+                  <MessageSquareText size={18} />
+                  <span className="ur-tight">{t('smsDates')}</span>
+                </a>
+              </div>
               <p className="mt-3 text-[15px] text-ink-2">{t('pepNote')}</p>
             </>
           )}

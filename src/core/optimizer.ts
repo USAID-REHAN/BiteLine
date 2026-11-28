@@ -100,7 +100,7 @@ export function timeWeight(min: number): number {
 /** Whether antivenom may be stored at a facility, and if not, why. */
 export function planSite(f: Facility, s: FacilityState): PlanSite {
   let excluded: Exclusion | undefined;
-  if (f.sector === 'private') excluded = 'private';
+  if (f.sector !== 'public') excluded = 'private';
   else if (f.doctor !== '24h') excluded = 'no_24h_doctor';
   else if (!s.fridgeOk) excluded = 'fridge';
   return { id: f.id, tehsil: f.tehsil, eligible: !excluded, excluded };

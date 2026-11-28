@@ -1,4 +1,4 @@
-import { ArrowRight, Building2, Check, LandPlot, Play, Smartphone } from 'lucide-react';
+import { ArrowRight, Building2, Check, LandPlot, Play, Smartphone, X } from 'lucide-react';
 import { useState } from 'react';
 import { confidence } from '../core/ranking';
 import { PhoneFrame } from '../ui/bits';
@@ -22,6 +22,21 @@ const ROLES = [
     who: 'Health officials who decide where scarce vials go.',
     does: 'The supply gap, an exact placement plan, and the stock moves to get there.',
     sends: 'Applies the moves, and families are routed on the new stock at once.',
+  },
+];
+
+const AI_ROLES = [
+  {
+    title: 'Understands what people say',
+    body: 'Speak or type in Urdu, Roman Urdu, English or Punjabi. A language model fills in the form, and the person checks it before anything else happens.',
+  },
+  {
+    title: 'Judges whether a count can be trusted',
+    body: 'A model turns the age of a stock count, the depth of stock and the facility\'s record with patients into the chance the medicine is really there.',
+  },
+  {
+    title: 'Warns before a shelf empties',
+    body: 'A forecast from each facility\'s recent use tells officials which centres will run out of vaccine first, with a range, so stock moves before patients are turned away.',
   },
 ];
 
@@ -69,8 +84,8 @@ function ChoiceRow({ name, sub, h, win }: { name: string; sub: string; h: Choice
  */
 function RankingExplainer() {
   const [age, setAge] = useState(60);
-  const near: Choice = { travel: 10, conf: confidence(30, 10, age, false) };
-  const far: Choice = { travel: 16, conf: confidence(30, 10, 1, false) };
+  const near: Choice = { travel: 10, conf: confidence(30, 10, age) };
+  const far: Choice = { travel: 16, conf: confidence(30, 10, 1) };
   const nearWins = expectedMin(near) <= expectedMin(far);
   const ageText = age < 48 ? `${age} hour${age === 1 ? '' : 's'} ago` : `${Math.round(age / 24)} days ago`;
 
@@ -182,6 +197,31 @@ export default function Landing() {
         </div>
       </section>
 
+      <section className="mx-auto max-w-[1240px] px-5 pt-16 sm:px-8">
+        <div className="max-w-2xl">
+          <h2 className="text-[34px] leading-tight font-extrabold text-ink">AI does the uncertain parts. Rules do the dangerous ones.</h2>
+          <p className="mt-4 text-[17px] leading-relaxed text-ink-2">
+            Three small models run on the device, with no cloud service. Each one helps a person decide; none of them writes medical advice or overrides a safety rule.
+          </p>
+        </div>
+        <div className="mt-8 grid gap-5 md:grid-cols-3">
+          {AI_ROLES.map((r) => (
+            <div key={r.title} className="rounded-2xl bg-cold-soft p-6">
+              <span className="rounded-md bg-cold px-2 py-1 text-[12px] leading-none font-extrabold tracking-wide text-white">AI</span>
+              <h3 className="mt-4 text-[20px] font-extrabold text-ink">{r.title}</h3>
+              <p className="mt-2 text-[15.5px] leading-relaxed text-ink-2">{r.body}</p>
+            </div>
+          ))}
+        </div>
+        <ul className="mt-6 grid gap-2.5 text-[15.5px] text-ink-2 md:grid-cols-3">
+          {['First-aid text is fixed and comes from WHO guidance.', 'No stock, no doctor or a failed fridge always blocks a facility.', 'Where antivenom is stored is solved exactly, with stated rules.'].map((x) => (
+            <li key={x} className="flex gap-2.5">
+              <X size={18} strokeWidth={3} className="mt-1 shrink-0 text-rescue" /> <span>Not AI: {x}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+
       <section className="mx-auto grid max-w-[1240px] gap-10 px-5 py-16 sm:px-8 md:grid-cols-2">
         <div>
           <h2 className="text-[26px] font-extrabold text-ink">Real in this prototype</h2>
@@ -202,8 +242,8 @@ export default function Landing() {
           <h2 className="text-[26px] font-extrabold text-ink">Simulated, and labelled as such</h2>
           <ul className="mt-4 grid gap-3 text-[16px] text-ink-2">
             {[
-              'Stock levels, update times and phone numbers are demo data.',
-              'Private hospital names are fictional.',
+              'Stock levels and update times are demo data. No phone numbers are stored.',
+              'Private hospital names are fictional. Seven public facilities are not yet verified, and say so on screen.',
               'Demand is modelled from population and published figures, not from bite reports.',
               'No clinician has reviewed the rules yet. That comes before any pilot.',
             ].map((x) => (
