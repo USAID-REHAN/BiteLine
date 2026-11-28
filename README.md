@@ -248,5 +248,6 @@ The team previously explored a related idea, "Antivenom Within Reach". No code f
 As cited in the team's pitch deck: WHO snakebite figures for Pakistan (last official count, via PLoS Neglected Tropical Diseases); National Institute of Health figures via The Express Tribune and SciDev.Net; Dawn (2025, 2026) on dog bites in Sindh and monsoon snakebites; APP via The Express Tribune, 3 October 2026, on the Rawalpindi vaccine shortage; a Myanmar cohort on delay and kidney injury (PMC6732752); a Sri Lankan antivenom reaction trial (PLoS Medicine, 2011); WHO guidance on rabies vaccines (2018) and snakebite management (2016); the WHO snakebite strategy (2019) and the Zero by 30 plan (2018).
 
 ## Licence
-
+Copyrights ©️ 
+Wania . Insha . M.Usaid . Abdul Raheem
 MIT. See [LICENSE](LICENSE).
