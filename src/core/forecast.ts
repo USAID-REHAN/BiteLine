@@ -77,10 +77,11 @@ export function forecastStockout(stock: number, history: number[]): StockoutFore
   if (stock <= 0) return { perDay, days: 0, low: 0, high: 0 };
 
   const recent = history.slice(-14);
-  const mean = recent.reduce((a, b) => a + b, 0) / Math.max(recent.length, 1);
+  const n = Math.max(recent.length, 1);
+  const mean = recent.reduce((a, b) => a + b, 0) / n;
   const variance = recent.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(recent.length - 1, 1);
   // Uncertainty in the rate itself: about one standard error either way.
-  const spread = Math.sqrt(variance / Math.max(recent.length, 1));
+  const spread = Math.sqrt(variance / n);
   const fast = perDay + spread;
   const slow = Math.max(perDay - spread, perDay * 0.4);
   return { perDay, days: stock / perDay, low: stock / fast, high: stock / slow };
