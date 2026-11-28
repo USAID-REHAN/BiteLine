@@ -102,7 +102,7 @@ export function suggestTransfers(
   const gaps = eligible.filter((id) => deficit(id) > 0).sort((a, b) => empty(a) - empty(b) || deficit(b) - deficit(a) || a.localeCompare(b));
   for (const to of gaps) {
     while (deficit(to) > 0) {
-      const stores = eligible.filter((id) => id !== to && surplus(id) > 0).sort((a, b) => byDistance(to)(a, b));
+      const stores = eligible.filter((id) => id !== to && surplus(id) > 0).sort(byDistance(to));
       if (stores.length === 0) break;
       const from = stores.find((id) => surplus(id) >= deficit(to)) ?? stores[0];
       send(from, to, Math.min(surplus(from), deficit(to)) * C);
@@ -123,7 +123,10 @@ export interface Alert {
 }
 
 const DAY = 86_400_000;
+const HOUR = 3_600_000;
 const ORDER: AlertKind[] = ['fridge', 'reported_out', 'expiry', 'stale', 'stray_vials'];
+/** Position of each alert kind in ORDER, looked up once instead of searched on every comparison. */
+const ORDER_RANK = Object.fromEntries(ORDER.map((k, i) => [k, i])) as Record<AlertKind, number>;
 const MEDS: Med[] = ['asv', 'arv', 'rig'];
 
 /** Things a district officer should act on today. */
@@ -138,7 +141,7 @@ export function buildAlerts(facilities: Facility[], states: Record<string, Facil
 
     for (const m of MEDS) {
       const at = s.reportedOut[m];
-      if (at != null && at > s.updatedAt) alerts.push({ kind: 'reported_out', facilityId: f.id, med: m, detail: Math.round((now - at) / 3_600_000) });
+      if (at != null && at > s.updatedAt) alerts.push({ kind: 'reported_out', facilityId: f.id, med: m, detail: Math.round((now - at) / HOUR) });
 
       const expiry = s.expiry[m];
       if (s.stock[m] > 0 && expiry) {
@@ -152,5 +155,5 @@ export function buildAlerts(facilities: Facility[], states: Record<string, Facil
 
     if (s.stock.asv > 0 && s.stock.asv < ASV_VIALS_PER_COURSE) alerts.push({ kind: 'stray_vials', facilityId: f.id, med: 'asv', detail: s.stock.asv });
   }
-  return alerts.sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
+  return alerts.sort((a, b) => ORDER_RANK[a.kind] - ORDER_RANK[b.kind]);
 }
