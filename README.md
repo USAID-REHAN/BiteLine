@@ -7,6 +7,7 @@ After a snakebite or a dog bite, BiteLine sends you to the nearest place that ha
 CYE Hackathon 2026 · Track 2, Healthcare · *Sahi jagah, sahi waqt*
 
 - Live demo: https://usaid-rehan.github.io/BiteLine/ (all three screens together: https://usaid-rehan.github.io/BiteLine/#/demo)
+- Pitch deck: [PDF](BiteLine_Pitch_Deck.pdf) · [PowerPoint](BiteLine_Pitch_Deck.pptx)
 - Video walkthrough (2 min): _add link_
 - Team: _add names and university_
 
