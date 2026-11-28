@@ -1,0 +1,13 @@
+{
+  "name": "BiteLine",
+  "short_name": "BiteLine",
+  "description": "After a snakebite or dog bite: first aid and the nearest place that has the medicine and a doctor.",
+  "start_url": "./#/help",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f5fa",
+  "theme_color": "#4f46e5",
+  "lang": "ur",
+  "dir": "auto",
+  "icons": [{ "src": "./icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
