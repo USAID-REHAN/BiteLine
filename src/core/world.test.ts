@@ -320,3 +320,17 @@ describe('learning from patients', () => {
     expect(w.states.hfh.reportedOut).toEqual({});
   });
 });
+
+describe('ids stay unique once the activity record is full', () => {
+  it('gives every log line and delivery its own id after the log is trimmed', () => {
+    const t = Date.now();
+    let w = seedWorld(t);
+    for (let i = 0; i < 160; i++) w = adjustStock(w, 'dhq_rwp', 'arv', i % 2 ? 1 : -1, t + i);
+    // Two moves in the same millisecond write four lines and two deliveries.
+    w = applyTransfers(w, [{ from: 'hfh', to: 'thq_kotli', vials: 10 }, { from: 'hfh', to: 'thq_murree', vials: 10 }], t + 500);
+    const ids = w.log.map((l) => l.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    const deliveries = [...w.states.thq_kotli.incoming, ...w.states.thq_murree.incoming].map((d) => d.id);
+    expect(new Set(deliveries).size).toBe(2);
+  });
+});

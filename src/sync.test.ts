@@ -8,7 +8,7 @@ describe('shouldApply', () => {
   it('ignores an older revision', () => {
     expect(shouldApply({ rev: 3, from: 'b' }, 4, 'a')).toBe(false);
   });
-  it('ignores its own messages coming back from the relay', () => {
+  it('ignores its own writes coming back from the database', () => {
     expect(shouldApply({ rev: 9, from: 'a' }, 4, 'a')).toBe(false);
   });
   it('breaks a tie the same way on both devices, so they end up identical', () => {

@@ -115,9 +115,19 @@ const patch = (w: World, facilityId: string, change: Partial<FacilityState>): Wo
   states: { ...w.states, [facilityId]: { ...w.states[facilityId], ...change } },
 });
 
+/**
+ * Next number for an activity record line. Counted on from the newest line, not from the length of
+ * the log: the log is trimmed to LOG_LIMIT, so its length stops growing and two lines written in the
+ * same millisecond (a transfer writes two) would otherwise get the same id.
+ */
+const nextLogNo = (w: World): number => {
+  const m = /^l(\d+)-/.exec(w.log[0]?.id ?? '');
+  return Math.max(w.log.length, m ? Number(m[1]) : 0) + 1;
+};
+
 const record = (w: World, entry: Omit<LogEntry, 'id'>): World => ({
   ...w,
-  log: [{ ...entry, id: `l${w.log.length + 1}-${entry.at.toString(36)}` }, ...w.log].slice(0, LOG_LIMIT),
+  log: [{ ...entry, id: `l${nextLogNo(w)}-${entry.at.toString(36)}` }, ...w.log].slice(0, LOG_LIMIT),
 });
 
 const without = <T extends object>(obj: T, key: keyof T): T => {
@@ -358,7 +368,7 @@ export function applyTransfers(
     // Not a count of the shelf, so the sender's counts do not become "fresh".
     next = patch(next, m.from, { stock: { ...from.stock, [med]: from.stock[med] - vials } });
     const delivery: Incoming = {
-      id: `i${next.log.length + 1}-${now.toString(36)}-${m.from}`,
+      id: `i${nextLogNo(next)}-${now.toString(36)}-${m.from}-${m.to}`,
       med,
       vials,
       from: m.from,

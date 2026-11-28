@@ -10,3 +10,8 @@ BiteLine_Complete_Idea_Plan.pptx
 docs/TEAM_NOTES.md
 
 .vercel
+
+# Secrets: a Supabase access token must never be committed.
+.env
+.env.*
+!.env.example

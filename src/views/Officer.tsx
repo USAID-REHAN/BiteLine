@@ -104,7 +104,7 @@ export default function Officer() {
   const dots: MapDot[] = [
     ...(tab === 'plan'
       ? ZONES.map((z) => ({
-          ...z, id: `z-${z.id}`, color: '#1463b0', ring: '#1463b0', ringWidth: 1, ringOpacity: 0.35, opacity: 0.1,
+          ...z, id: `z-${z.id}`, color: '#0891b2', ring: '#0891b2', ringWidth: 1, ringOpacity: 0.35, opacity: 0.1,
           radius: 4 + Math.sqrt(annualCourses(z, monsoon)) * 2.4,
           label: `${z.name}: about ${fmt1(annualCourses(z, monsoon))} snakebite patients a year need antivenom`,
         }))
@@ -114,9 +114,9 @@ export default function Officer() {
       const site = input.sites.find((x) => x.id === f.id)!;
       const usable = site.eligible && s.stock.asv >= ASV_VIALS_PER_COURSE;
       const none = s.stock.asv === 0 && s.fridgeOk;
-      const color = !s.fridgeOk ? '#d62839' : usable ? '#0a5c3a' : s.stock.asv > 0 ? '#f2b705' : '#ffffff';
+      const color = !s.fridgeOk ? '#e11d48' : usable ? '#4f46e5' : s.stock.asv > 0 ? '#fbbf24' : '#ffffff';
       return {
-        ...f, id: `f-${f.id}`, color, ring: none ? '#6c7c74' : '#ffffff', ringWidth: none ? 2 : 2.5,
+        ...f, id: `f-${f.id}`, color, ring: none ? '#74738c' : '#ffffff', ringWidth: none ? 2 : 2.5,
         radius: 6 + Math.sqrt(s.stock.asv) * 1.05,
         label: `${f.name}: ${s.stock.asv} antivenom, ${s.stock.arv} vaccine, ${s.stock.rig} antibody. Updated ${formatAge(dataAgeHours(s, now), 'en')} ago`,
       };
@@ -127,7 +127,7 @@ export default function Officer() {
       ? transfers.map((m) => ({
           id: `${m.from}-${m.to}-${m.vials}`,
           points: [[FACILITY_BY_ID[m.from].lat, FACILITY_BY_ID[m.from].lng], [FACILITY_BY_ID[m.to].lat, FACILITY_BY_ID[m.to].lng]],
-          color: '#1463b0', weight: 1.5 + Math.min(4, m.vials / 20), dashed: true,
+          color: '#0891b2', weight: 1.5 + Math.min(4, m.vials / 20), dashed: true,
         }))
       : [];
 
@@ -208,12 +208,12 @@ export default function Officer() {
           <div className="panel relative overflow-hidden">
             <RegionMap dots={dots} lines={lines} fit={FACILITIES} fitKey="region" tone="quiet" maxZoom={10} className="h-[560px]" />
             <ul className="absolute start-3 bottom-3 z-10 grid gap-1.5 rounded-xl bg-white/95 px-3.5 py-3 text-[13px] font-semibold text-ink-2 shadow-[var(--shadow-soft)] backdrop-blur">
-              <Legend color="#0a5c3a" text="Can treat a snakebite now" />
-              <Legend color="#f2b705" text="Has antivenom it cannot use" />
-              <Legend color="#d62839" text="Fridge not working" />
+              <Legend color="#4f46e5" text="Can treat a snakebite now" />
+              <Legend color="#fbbf24" text="Has antivenom it cannot use" />
+              <Legend color="#e11d48" text="Fridge not working" />
               <Legend color="#ffffff" ring text="No antivenom" />
-              {tab === 'plan' && <Legend color="#1463b0" faint text="Where bites are expected" />}
-              {tab === 'plan' && <Legend color="#1463b0" line text="Suggested stock move" />}
+              {tab === 'plan' && <Legend color="#0891b2" faint text="Where bites are expected" />}
+              {tab === 'plan' && <Legend color="#0891b2" line text="Suggested stock move" />}
             </ul>
           </div>
           <p className="mt-2 px-1 text-[13px] text-ink-3">
@@ -836,7 +836,7 @@ function Spark({ history }: { history: number[] }) {
     <svg width={14 * 6} height={24} role="img" aria-label="Vials used on each of the last 14 days" className="shrink-0">
       {days.map((v, i) => {
         const h = Math.max(2, (v / max) * 22);
-        return <rect key={i} x={i * 6} y={24 - h} width={4} height={h} rx={1} fill={i === days.length - 1 ? '#0a5c3a' : '#c9d2cd'} />;
+        return <rect key={i} x={i * 6} y={24 - h} width={4} height={h} rx={1} fill={i === days.length - 1 ? '#4f46e5' : '#cfd0dd'} />;
       })}
     </svg>
   );

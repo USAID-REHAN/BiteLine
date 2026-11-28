@@ -26,8 +26,8 @@ function offlineServiceWorker(): Plugin {
           if (statSync(full).isDirectory()) walk(full);
           // The solver and legacy fonts are cached on first use instead, so a phone on a slow
           // connection is not made to download the district office's 4 MB solver.
-          // So are the district office and the live-room client: nobody in an emergency needs them.
-          else if (name !== 'sw.js' && !/\.(wasm|woff)$/.test(name) && !/^(mqtt|highs|Officer)[.-]/.test(name)) files.push('./' + relative(outDir, full).replace(/\\/g, '/'));
+          // So are the district office, the database client and the landing page 3D scenes.
+          else if (name !== 'sw.js' && !/\.(wasm|woff)$/.test(name) && !/^(db|highs|Officer|Landing3D)[.-]/.test(name)) files.push('./' + relative(outDir, full).replace(/\\/g, '/'));
         }
       };
       walk(outDir);

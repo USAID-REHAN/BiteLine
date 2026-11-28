@@ -37,19 +37,21 @@ export function nextVisit(visits: Visit[], doneDays: number[]): Visit | null {
   return visits.find((v) => !doneDays.includes(v.day)) ?? null;
 }
 
-const ymd = (d: Date) => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+const pad2 = (n: number) => String(n).padStart(2, '0');
+const ymd = (d: Date) => `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}`;
 
 /** A calendar file with one all-day entry per visit, so the reminder works even if the app is never opened again. */
 export function toICS(visits: Visit[], lang: Lang): string {
   const stamp = `${ymd(new Date())}T000000Z`;
+  // The description is the same for every visit, so it is chosen once.
+  const description =
+    lang === 'ur'
+      ? 'بائٹ لائن کھولیں اور دیکھیں کہ آج کس مرکز میں ویکسین موجود ہے۔ کورس مکمل کرنا ضروری ہے۔'
+      : 'Open BiteLine to see which centre has vaccine today. The course only protects when it is complete.';
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//BiteLine//Rabies follow-up//EN', 'CALSCALE:GREGORIAN'];
   for (const v of visits) {
     const end = new Date(v.date.getFullYear(), v.date.getMonth(), v.date.getDate() + 1);
     const summary = lang === 'ur' ? `ریبیز ویکسین کا دورہ (دن ${v.day})` : `Rabies vaccine visit (day ${v.day})`;
-    const description =
-      lang === 'ur'
-        ? 'بائٹ لائن کھولیں اور دیکھیں کہ آج کس مرکز میں ویکسین موجود ہے۔ کورس مکمل کرنا ضروری ہے۔'
-        : 'Open BiteLine to see which centre has vaccine today. The course only protects when it is complete.';
     lines.push(
       'BEGIN:VEVENT',
       `UID:biteline-pep-${ymd(v.date)}-d${v.day}@biteline`,

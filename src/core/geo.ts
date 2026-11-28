@@ -9,13 +9,17 @@ const facIndex: Record<string, number> = Object.fromEntries(geo.facIds.map((id, 
 /** Median road minutes per straight-line km across the region, measured from the road-time matrix. */
 export const MIN_PER_KM: number = geo.minPerKm;
 
+const EARTH_RADIUS_KM = 6371;
+const rad = (d: number) => (d * Math.PI) / 180;
+
+/** "lng,lat" with five decimals (about 1 m), the coordinate format OSRM expects. */
+const lngLat = (p: LatLng) => `${p.lng.toFixed(5)},${p.lat.toFixed(5)}`;
+
 export function haversineKm(a: LatLng, b: LatLng): number {
-  const R = 6371;
-  const rad = (d: number) => (d * Math.PI) / 180;
   const dLat = rad(b.lat - a.lat);
   const dLng = rad(b.lng - a.lng);
   const s = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(s));
+  return 2 * EARTH_RADIUS_KM * Math.asin(Math.sqrt(s));
 }
 
 /** Offline travel estimate between any two points: straight-line distance at the region's typical road pace. */
@@ -58,13 +62,17 @@ export function regionContains(p: LatLng): boolean {
  */
 export function travelFromPoint(p: LatLng): Record<string, number> {
   const { zone, km } = nearestZone(p);
+  const nearTown = km <= 8;
+  const hill = zone.terrain === 'hill';
+  // The local leg and the upper bound depend only on the nearest town, so work them out once.
+  const localLeg = km * MIN_PER_KM * (hill ? 3 : 1);
+  const capFactor = hill ? 3 : 1.35;
   const out: Record<string, number> = {};
   for (const f of FACILITIES) {
     const direct = estimateMinutes(p, f);
-    if (km <= 8) {
-      const localLeg = km * MIN_PER_KM * (zone.terrain === 'hill' ? 3 : 1);
+    if (nearTown) {
       const viaTown = zoneToFacilityMin(zone.id, f.id) + localLeg;
-      out[f.id] = Math.round(Math.min(Math.max(viaTown, direct * 0.7), direct * (zone.terrain === 'hill' ? 3 : 1.35) + 4));
+      out[f.id] = Math.round(Math.min(Math.max(viaTown, direct * 0.7), direct * capFactor + 4));
     } else {
       out[f.id] = direct;
     }
@@ -78,7 +86,7 @@ export function travelFromPoint(p: LatLng): Record<string, number> {
  */
 export async function fetchRoadTimes(p: LatLng, timeoutMs = 4000): Promise<Record<string, number> | null> {
   try {
-    const coords = [p, ...FACILITIES].map((c) => `${c.lng.toFixed(5)},${c.lat.toFixed(5)}`).join(';');
+    const coords = [p, ...FACILITIES].map(lngLat).join(';');
     const res = await fetch(`https://router.project-osrm.org/table/v1/driving/${coords}?sources=0&annotations=duration`, {
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -101,7 +109,7 @@ export async function fetchRoadTimes(p: LatLng, timeoutMs = 4000): Promise<Recor
 export async function fetchRoute(from: LatLng, to: LatLng, timeoutMs = 4000): Promise<[number, number][] | null> {
   try {
     const res = await fetch(
-      `https://router.project-osrm.org/route/v1/driving/${from.lng.toFixed(5)},${from.lat.toFixed(5)};${to.lng.toFixed(5)},${to.lat.toFixed(5)}?overview=simplified&geometries=geojson`,
+      `https://router.project-osrm.org/route/v1/driving/${lngLat(from)};${lngLat(to)}?overview=simplified&geometries=geojson`,
       { signal: AbortSignal.timeout(timeoutMs) },
     );
     if (!res.ok) return null;
